@@ -10,6 +10,9 @@
  * 桥契约（`dsh-v-t9ime`，两插件独立：仅函数存在性探测）：
  *  - `embedPanel(container, options) → { dispose } | null`（旧版，stack 单容器，并排回退）；
  *  - `embedPanelParts({ candidates, input, ...options }) → { dispose } | null`（stage3+，parts 双容器，L 型）。
+ *  - `capabilities` 能力标记（stage3+）：`parts: true` 标记分块挂载可用；
+ *    `variant: true`（first-t9-parts-swapped-layout）另标记 parts 内容变体可用——
+ *    宿主据此门控 `variant: 'swapped'` 传参（版本偏斜防护，见 `t9ContentVariantOf`）。
  * 任一容器非法 / 桥拒绝挂载（返回 null）/ 抛异常 → `mountT9Panel` 返回 null（宿主持久化
  * 「收起 V9」），MUST NOT 产生半挂载状态。
  */
@@ -45,17 +48,47 @@ export function t9EmbedModeOf(bridge) {
 }
 
 /**
+ * 探测 parts 内容变体能力（`second-cosmos-lshape-swapped-layout`，纯函数、零副作用）。
+ *
+ * 版本偏斜防护：只有 `embedPanelParts` 可用 **且** 桥能力标记 `capabilities.variant === true`
+ * 时才 opt-in 兑换内容（宿主按 swapped 摆容器 / 亮 CSS，面板侧必须同变体渲染）；旧版
+ * t9ime 无该字段（或标记非严格 true）→ null = 不传参，面板回落 standard、壳保持现行 CSS。
+ * 只读桥自报能力，MUST NOT 猜测 t9ime 内部实现。
+ * @param {unknown} bridge `window.__dshVT9IME__`（可能缺席/畸形）
+ * @returns {"swapped"|null}
+ */
+export function t9ContentVariantOf(bridge) {
+  if (bridge === null || bridge === undefined || typeof bridge !== "object") return null;
+  /* 桥判据与 `t9EmbedModeOf` 同口径（`embedPanel` 是 t9ime 桥的存在标记）。 */
+  if (typeof bridge.embedPanel !== "function") return null;
+  if (typeof bridge.embedPanelParts !== "function") return null;
+  const capabilities = bridge.capabilities;
+  if (capabilities === null || typeof capabilities !== "object") return null;
+  return capabilities.variant === true ? "swapped" : null;
+}
+
+/**
  * 按锁定路径挂载 T9 面板。
  * @param {object} input
  * @param {object|null} input.bridge 桥（`window.__dshVT9IME__`）
  * @param {"parts"|"legacy"} input.mode 打开瞬间锁定的路径
  * @param {{candidates?: unknown, input?: unknown, legacy?: unknown}} [input.containers] 容器表
  * @param {object} [input.panelOptions] 透传桥的挂载选项（sessionId / adapter / instanceId / onClose）
+ * @param {"swapped"|null} [input.variant] parts 内容变体（打开瞬间随路径锁定的门控结果）。
+ *   本模块**不解释语义**，纯搬运：非空时并入 parts 挂载 options；legacy 路径不下发
+ *  （旧版 `embedPanel` 无此契约，混版部署不得携带未知字段）。
  * @param {(error: unknown) => void} [input.onError] 异常诊断回调（桥抛错时呼叫；自身异常吞并）
  * @returns {{dispose?: Function} | null} 句柄；容器缺失 / 桥拒绝 / 抛异常 → null
  */
 export function mountT9Panel(input = {}) {
-  const { bridge = null, mode = null, containers = {}, panelOptions = {}, onError = null } = input;
+  const {
+    bridge = null,
+    mode = null,
+    containers = {},
+    panelOptions = {},
+    variant = null,
+    onError = null
+  } = input;
   if (bridge === null || bridge === undefined || typeof bridge !== "object") return null;
   if (mode !== "parts" && mode !== "legacy") return null;
   try {
@@ -64,7 +97,11 @@ export function mountT9Panel(input = {}) {
       const candidates = containers.candidates ?? null;
       const panelInput = containers.input ?? null;
       if (candidates === null || panelInput === null) return null;
-      return bridge.embedPanelParts({ ...panelOptions, candidates, input: panelInput }) ?? null;
+      /* 变体纯搬运：非空才并入（缺省/门控未通过保持 options 原样 = 不传字段）。 */
+      const options = variant === null || variant === undefined
+        ? panelOptions
+        : { ...panelOptions, variant };
+      return bridge.embedPanelParts({ ...options, candidates, input: panelInput }) ?? null;
     }
     if (typeof bridge.embedPanel !== "function") return null;
     const legacy = containers.legacy ?? null;

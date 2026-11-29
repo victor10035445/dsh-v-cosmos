@@ -1,19 +1,27 @@
 /**
  * T9 挂载编排与 L 型壳冒烟（src/constellation-t9.mjs + src/client.jsx 壳 CSS，
- * stage4-cosmos-v9-lshape 1.1–1.4 / 2.x / 3.4 / 4.3）。
+ * stage4-cosmos-v9-lshape 1.1–1.4 / 2.x / 3.4 / 4.3；second-cosmos-lshape-swapped-layout）。
  *
  * 锁 design D4/D5 与 spec「V9 入口与桥能力探测」「L 型布局壳与卡片零位移」
  * 「L 型态溢出与滚动约束」的**可纯逻辑直测**部分：
  *  - 桥读取矩阵：缺席 / 非对象 / 无 embedPanel → null；旧版 → legacy；新版 → parts；
  *  - 挂载选路：parts 双容器挂载（candidates/input 分别透传、options 原样）、legacy 单容器、
  *    容器缺失 / 桥拒绝（返回 null）/ 桥抛错 → null（不产生半挂载），onError 诊断回调；
+ *  - 内容变体门控（second）：capabilities.variant 严格 true 且 parts 可用 → "swapped"，
+ *    标记缺席 / 非严格 true / legacy-only → null（不传参）；mountT9Panel 纯搬运 variant，
+ *    legacy 路径不下发（混版部署未知字段零泄漏）；
  *  - 释放链路：单句柄幂等 dispose（二次调用不再触发）、异常吞并、非法句柄安全；
- *  - 组件接线锚点：t9View 单一状态源、data-t9-mode、双容器 / 旧容器的条件渲染、单句柄释放；
+ *  - 组件接线锚点：t9View 单一状态源（mode + variant 一并锁定）、data-t9-mode /
+ *    data-cos-t9-variant、双容器 / 旧容器的条件渲染、单句柄释放；
  *  - L 型壳 CSS 不变量：宽度同源 / 键盘列绝对右列等高 / 移除壳 max-height + overflow visible /
- *    备选限幅 + 内部滚动 / 宽度与高度兜底断点与收缩下限**数值成对自洽**。
+ *    备选限幅 + 内部滚动 / 宽度与高度兜底断点与收缩下限**数值成对自洽**；
+ *  - swapped 变体 CSS（second）：备选容器组合行居中、候选条回槽位负外边距（净增量 18px =
+ *    条高 44 − 组合行槽位 26，键区锚点零位移）、候选条内在宽度 containment；并对照断言
+ *    键区锚定 / 底边对齐 / 键帽自适应声明与 standard **零差异**（不新增尺寸钩子）。
  *
  * 真机几何（零位移 / 同宽 / 等高 / 底对齐 / 折行 / 旧版回退）由浏览器工装验收：
- * `.dsh-v-explorer/v9-lshape-harness/verify.mjs`（任务 5.1 截图同源）。
+ * `.dsh-v-explorer/lshape-swapped-harness/run.mjs`（headless Chrome + CDP + 真实 t9ime
+ * parts 面板 + 真实壳 CSS；standard / swapped 键位逐像素对照）。
  *
  * 运行：node test/t9-mount-smoke.mjs
  */
@@ -22,6 +30,7 @@ import {
   disposeT9Handle,
   mountT9Panel,
   readT9Bridge,
+  t9ContentVariantOf,
   t9EmbedModeOf
 } from "../src/constellation-t9.mjs";
 
@@ -90,6 +99,35 @@ let probed = false;
 t9EmbedModeOf({ embedPanel() { probed = true; }, embedPanelParts() { probed = true; } });
 assertEq(probed, false, "探测不调用桥函数");
 
+/* ── ②′ 内容变体门控（second-cosmos-lshape-swapped-layout：版本偏斜防护） ── */
+assertEq(t9ContentVariantOf(null), null, "无桥 → 无变体");
+assertEq(t9ContentVariantOf(undefined), null, "undefined 桥 → 无变体");
+assertEq(t9ContentVariantOf({}), null, "无桥函数 → 无变体");
+assertEq(t9ContentVariantOf({ embedPanel() {} }), null, "旧版单容器桥 → 无变体（legacy 不下发）");
+assertEq(t9ContentVariantOf({ embedPanel() {}, embedPanelParts() {} }), null,
+  "parts 可用但无 capabilities → 无变体（旧版面板回落 standard）");
+assertEq(t9ContentVariantOf({ embedPanel() {}, embedPanelParts() {}, capabilities: null }), null,
+  "capabilities 为 null → 无变体");
+assertEq(t9ContentVariantOf({ embedPanel() {}, embedPanelParts() {}, capabilities: {} }), null,
+  "capabilities 无 variant 字段 → 无变体");
+assertEq(t9ContentVariantOf({ embedPanel() {}, embedPanelParts() {}, capabilities: { parts: true } }), null,
+  "只有 parts 标记（stage3 桥）→ 无变体");
+assertEq(t9ContentVariantOf({ embedPanel() {}, embedPanelParts() {}, capabilities: { parts: true, variant: true } }),
+  "swapped", "parts + capabilities.variant: true → swapped（opt-in）");
+assertEq(t9ContentVariantOf({ embedPanel() {}, embedPanelParts() {}, capabilities: { variant: 1 } }), null,
+  "非严格 true（truthy）标记 → 无变体（只认严格能力标记）");
+assertEq(t9ContentVariantOf({ embedPanel() {}, embedPanelParts() {}, capabilities: { variant: "true" } }), null,
+  "字符串 true → 无变体（能力标记类型严格）");
+assertEq(t9ContentVariantOf({ embedPanelParts() {}, capabilities: { variant: true } }), null,
+  "无 embedPanel（非 t9ime 桥）→ 无变体");
+/* 探测只读能力标记，不改写桥对象（零副作用；宿主可反复调用）。 */
+{
+  const bridge = { embedPanel() {}, embedPanelParts() {}, capabilities: { variant: true } };
+  t9ContentVariantOf(bridge);
+  assertEq(bridge.capabilities.variant, true, "变体探测不改写桥能力标记");
+  assertEq(Object.keys(bridge).length, 3, "变体探测不新增桥字段");
+}
+
 /* ── ③ parts 双容器挂载（L 型） ── */
 {
   const { bridge, calls } = fakeBridge({ withParts: true });
@@ -112,6 +150,31 @@ assertEq(probed, false, "探测不调用桥函数");
   assertEq(passed.onClose, panelOptions.onClose, "onClose 透传");
   assertEq(disposeT9Handle(handle), true, "首释放成功");
   assertEq(calls.partsDisposed, 1, "句柄 dispose 被调用一次");
+}
+
+/* ── ③′ 变体纯搬运：mountT9Panel 不解释语义、只在 parts 路径并入 options ── */
+{
+  /* variant = "swapped"：并入 parts 挂载 options（面板侧据其兑换内容）。 */
+  const { bridge, calls } = fakeBridge({ withParts: true });
+  const panelOptions = { sessionId: "s1b" };
+  mountT9Panel({ bridge, mode: "parts", containers: CONTAINERS, panelOptions, variant: "swapped" });
+  assertEq(calls.parts[0].variant, "swapped", "parts + variant: swapped → 透传到 embedPanelParts");
+  assertEq(calls.parts[0].sessionId, "s1b", "并入变体不影响其余 options");
+  assertEq(panelOptions.variant, undefined, "不写回宿主 panelOptions（纯搬运、无副作用）");
+
+  /* variant = null（门控未通过 / 旧版）：MUST NOT 传字段（面板回落 standard）。 */
+  const gated = fakeBridge({ withParts: true });
+  mountT9Panel({ bridge: gated.bridge, mode: "parts", containers: CONTAINERS, variant: null });
+  assertEq("variant" in gated.calls.parts[0], false, "variant 缺席 → 不传字段（standard 降级）");
+  const absent = fakeBridge({ withParts: true });
+  mountT9Panel({ bridge: absent.bridge, mode: "parts", containers: CONTAINERS });
+  assertEq("variant" in absent.calls.parts[0], false, "variant 未提供 → 不传字段");
+
+  /* legacy 路径：即使调用方给了 variant 也不下发（旧版 embedPanel 无此契约）。 */
+  const legacyCall = fakeBridge();
+  mountT9Panel({ bridge: legacyCall.bridge, mode: "legacy", containers: CONTAINERS, variant: "swapped" });
+  assertEq(legacyCall.calls.legacy[0].panelOptions.variant, undefined,
+    "legacy 路径不下发 variant（混版零未知字段）");
 }
 
 /* ── ④ legacy 单容器挂载（旧版回退，现状零变化） ── */
@@ -210,6 +273,16 @@ assert(source.includes('className="dsh-cosmos-const-float-t9-input"'), "输入�
 assert(source.includes('className="dsh-cosmos-const-float-t9"'), "旧版单容器渲染（并排回退）");
 assert(source.includes('ref={t9CandidatesRef}') && source.includes('ref={t9InputRef}') && source.includes('ref={t9ContainerRef}'),
   "三块容器各自持 ref（路径互不渗透）");
+/* 变体门控接线（second-cosmos-lshape-swapped-layout 1.1）：探测与路径同点锁定、壳属性可见。 */
+assert(source.includes("t9ContentVariantOf") && source.includes('from "./constellation-t9.mjs"'),
+  "client 引用变体门控探测（纯逻辑收敛在 constellation-t9.mjs）");
+assert(source.includes('const variant = mode === "parts" ? t9ContentVariantOf(bridge) : null;'),
+  "打开瞬间锁定变体门控：仅 parts 路径探测 capabilities.variant");
+assert(source.includes("return { mode, variant };"), "mode 与 variant 同源缓存（t9View 单一状态源）");
+assert(source.includes('variant: t9View.mode === "parts" ? t9View.variant : null'),
+  "挂载传参取锁定变体（legacy 路径不下发）");
+assert(source.includes('data-cos-t9-variant={t9View === null ? undefined : t9View.variant ?? undefined}'),
+  "壳输出 data-cos-t9-variant（门控通过才落属性，旧版 t9ime 零生效）");
 
 /* ── ⑧ L 型壳 CSS 不变量 ── */
 const ruleOf = (selector) => {
@@ -286,5 +359,78 @@ const legacyFoldAt = source.indexOf("@media (max-width:980px){");
 assert(legacyFoldAt >= 0, "旧版并排窄屏断点保留");
 assert(source.slice(legacyFoldAt, legacyFoldAt + 400).includes("[data-t9-mode=legacy]"), "旧版窄屏折行仅作用于 legacy 路径");
 assert(ruleOf(".dsh-cosmos-const-float-t9").includes("max-width:360px"), "旧版单容器宽 360px（现状）");
+
+/* ── ⑨ swapped 内容变体 CSS（second-cosmos-lshape-swapped-layout 2.1/2.2/2.4） ──
+   断言面 = 备选容器「组合行垂直居中」+ 输入右列「候选条回组合行槽位」+ 宽度 containment，
+   以及对 standard 键区锚定 / 底边对齐 / 键帽自适应声明**零差异**（不重声明、不新增令牌）。 */
+const swapMark = "/* ── swapped 内容变体（second-cosmos-lshape-swapped-layout）";
+const swapStart = source.indexOf(swapMark);
+assert(swapStart >= 0, "swapped 变体 CSS 段存在");
+const swapEnd = source.indexOf("/* 旧版并排（legacy）", swapStart);
+assert(swapEnd > swapStart, "swapped 变体 CSS 段边界可定位");
+const swapCss = source.slice(swapStart, swapEnd);
+const swapBody = swapCss.slice(swapCss.indexOf("*/") + 2);
+assertEq((swapCss.match(/\[data-cos-t9-variant=swapped\]/g) ?? []).length, 4,
+  "swapped 变体恰 4 条规则（备选居中 ×2 / 候选条回槽位 / 宽度 containment）");
+
+const swappedRules = [...swapBody.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+  .map((match) => ({ selector: match[1].trim(), body: match[2] }));
+assertEq(swappedRules.length, 4, "swapped 规则可解析（4 条）");
+for (const rule of swappedRules) {
+  assert(rule.selector.startsWith(".dsh-cosmos-const-float-shell[data-cos-t9-variant=swapped]"),
+    `swapped 规则必须由壳级变体属性门控（旧版 t9ime 无属性 → 零生效）：${rule.selector}`);
+  assert(rule.body.trim().length > 0, `swapped 规则体非空：${rule.selector}`);
+}
+const ruleFor = (needle) => swappedRules.find((rule) => rule.selector.includes(needle)) ?? null;
+
+/* 2.1 备选容器 = 预编辑组合行（22px 行在恒高容器内容区垂直居中；恒高令牌语义不变）。 */
+const centering = ruleFor(".dsh-cosmos-const-float-t9-candidates .dsh-v-t9ime-candidates-col");
+assert(centering !== null && centering.body.includes("justify-content:center"),
+  "备选容器内容流垂直居中（candidates-col 居中对齐）");
+const preeditReset = ruleFor(".dsh-v-t9ime-preedit");
+assert(preeditReset !== null && preeditReset.body.includes("margin:0"),
+  "组合行下边距归零（22px 行在 44px 内容区正中，容器高度不变）");
+assert(candRule.includes("height:var(--cos-t9-cand-h)"), "备选容器恒高令牌语义不变（swapped 不重声明高度）");
+assert(shellBase.includes("--cos-t9-cand-h:calc(var(--t9-cand-strip-h,44px) + 12px)"),
+  "备选高度公式语义不变（条高钩子 + parts 内边距）");
+
+/* 2.2 输入右列 = 候选条 + 键区组：候选条负外边距回槽位（净占位 = 组合行槽位 26px）。 */
+const stripSlot = ruleFor(".dsh-v-t9ime-cand-key-group .dsh-v-t9ime-candidates");
+assert(stripSlot !== null, "候选条回槽位规则存在（输入右列候选条）");
+assert(stripSlot.body.includes("margin-top:calc(13px - var(--t9-cand-strip-h,44px) / 2)"),
+  "候选条上外边距按条高推导（默认 44px → −9px）");
+assert(stripSlot.body.includes("margin-bottom:calc(13px - var(--t9-cand-strip-h,44px) / 2)"),
+  "候选条下外边距对称（净占位 = 条高 − 18px）");
+/* 数值自证（硬门禁的可计算形态）：单侧 −9px × 2 = −18px = 条高 44 − 组合行槽位 26
+   （t9ime 组合行恒高 22px + 行下边距 4px；键区锚点 = 面板内容顶 + 22 + 4 + 4 = 30px 不变）。 */
+const slotHalfDefault = 13 - 44 / 2;
+assertEq(slotHalfDefault, -9, "默认条高 44px 下单侧外边距 = −9px");
+assertEq(slotHalfDefault * 2, 26 - 44, "净增量回收 = 组合行槽位 26 − 条高 44 = −18px（键区锚点不动）");
+/* 2.2 宽度 containment：候选条内在宽度不参与右列 min-width:max-content（键区不横移）。 */
+const containment = ruleFor(".dsh-cosmos-const-float-t9-input .dsh-v-t9ime-candidates");
+assert(containment !== null && containment.body.includes("contain:inline-size"),
+  "候选条内在宽度 containment（右列宽只由键区自然宽决定，键区不横移）");
+
+/* 2.4 键区零位移对照断言：swapped 段 MUST NOT 重声明任何锚定 / 底边对齐 / 键帽自适应 /
+   外框几何声明（与 standard 逐像素同锚点的充分静态条件——真机逐像素由浏览器工装复核）。 */
+const declaresInSwap = (declaration) => new RegExp(
+  "(^|[;{\\s])" + declaration.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+).test(swapBody);
+for (const property of [
+  "position:", "top:", "left:", "right:", "height:", "min-height:", "width:", "min-width:",
+  "max-height:", "transform:", "padding:", "--t9-key-h", "--cos-t9-cand-h:", "--cos-float-w"
+]) {
+  assert(!declaresInSwap(property), `swapped 段 MUST NOT 重声明 ${property}（键区锚定零差异）`);
+}
+for (const needle of ["dsh-v-t9ime-keypad", "dsh-v-t9ime-key ", "dsh-v-t9ime-key{", "[data-t9-key]"]) {
+  assert(!swapBody.includes(needle), `swapped 段 MUST NOT 选择键区/键帽（键帽显示不动）：${needle}`);
+}
+assert(!/--(?:t9|cos|dsw)-[a-z0-9-]+\s*:/.test(swapBody), "swapped 段零新增令牌声明（12 枚钩子契约 / 尺寸令牌不变）");
+assertEq((source.match(/position:absolute;left:calc\(100% \+ 12px\);top:0/g) ?? []).length, 1,
+  "键盘列锚定声明唯一（swapped 不重声明绝对右列锚点）");
+assertEq((source.match(/min-height:100%;/g) ?? []).length, 1,
+  "键盘列等高声明唯一（swapped 不重声明底边对齐参考线）");
+assert((source.match(/--t9-key-h,44px/g) ?? []).length >= 2,
+  "键帽自适应声明原样保留（整体左移 + 右列定宽两处，swapped 零改动）");
 
 console.log("t9-mount-smoke: all assertions passed");

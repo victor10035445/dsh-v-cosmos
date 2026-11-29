@@ -1404,9 +1404,13 @@ export function apply(ctx, config, options = {}) {
     return dependencyWaitOf(observation, deps, dependencyRegisterStatesOf(wsId, verdict.first.slug));
   };
 
-  /** 曲率条目的依赖等待信息（仅 grayed 条目；其余状态无「等待依赖」语义）。 */
+  /** 曲率条目的依赖等待信息（仅 `rule: "queue"` 条目的 grayed 态；warp-direct-bypass-
+      dependency-gate D6：直航条目旁路依赖、复查即点亮，MUST NOT 呈「等待依赖」子态——
+      其因非依赖原因（前置漂移 / 目录消失）置灰时同样不得误呈；其余状态也无该语义）。 */
   const warpWaitOf = (wsId, entry) => (
-    entry?.state === "grayed" ? dependencyWaitForDeps(wsId, entry.deps) : null
+    entry?.state === "grayed" && entry.rule === "queue"
+      ? dependencyWaitForDeps(wsId, entry.deps)
+      : null
   );
 
   /**
@@ -1440,10 +1444,13 @@ export function apply(ctx, config, options = {}) {
 
   /**
    * 曲率门控复查（同步）：与动作条渲染同一谓词 + 磁盘重扫。
-   *  - proposal：`preState` 匹配（未设恒过）∧ **依赖达标** ∧ 沉睡（act === 0）∧ 目录存在；
+   *  - proposal：`preState` 匹配（未设恒过）∧ **依赖达标（仅 queue 条目）** ∧ 沉睡
+   *    （act === 0）∧ 目录存在；
    *    （依赖子句 = second-add-cross-proposal-dependency-gating 1.2：按条目 deps 快照逐项
-   *    求值达标谓词，任一未达标保持置灰并呈「等待依赖」子态——呈现信息由快照投影的
-   *    `waitOf` 另行提供，门控只判放行）
+   *    求值达标谓词。warp-direct-bypass-dependency-gate 收窄作用域——`rule: "queue"`
+   *    条目任一未达标保持置灰并呈「等待依赖」子态；`rule: "direct"` 条目旁路依赖子句，
+   *    显式声明与推导一律不等（按分流规则一刀切）。呈现信息由快照投影的 `waitOf`
+   *    另行提供，门控只判放行）
    *  - embryo：目标锚点仍存在（proto 生命周期由锚点存在性表达）；会话空闲由点火时刻
    *    安静门另行复验（ready 保留「等待会话空闲」子态）。
    */
@@ -1466,7 +1473,11 @@ export function apply(ctx, config, options = {}) {
     if (preState && !actionButtonVisible({ preState }, { lifecycle: proposal.lifecycle, act })) {
       return { ok: false, reason: "prestate-drift" };
     }
-    if (!dependencyVerdictOf(dependencyObservationOf(wsPath), entry.deps).satisfied) {
+    /* 依赖子句按分流规则作用（warp-direct-bypass-dependency-gate D1/D2）：直航条目旁路
+       ——显式声明与推导依赖一律不等；queue 条目维持依赖等待语义。复查 / 点火复验 /
+       转投复验共用本谓词，改此处三处自动一致（D3 一致性红线）。 */
+    if (entry.rule === "queue"
+      && !dependencyVerdictOf(dependencyObservationOf(wsPath), entry.deps).satisfied) {
       return { ok: false, reason: DEPENDENCY_DRIFT_REASON };
     }
     if (act > 0) return { ok: false, reason: "busy" };
@@ -1543,7 +1554,9 @@ export function apply(ctx, config, options = {}) {
       }
     }
     /* 转投复验并入依赖子句（second-add-cross-proposal-dependency-gating 1.5）：与门控
-       同谓词防御复验；不过 → 曲率条目标 skipped 残留并透出依赖原因（正常门控下不触发）。 */
+       同谓词防御复验；不过 → 曲率条目标 skipped 残留并透出依赖原因（正常门控下不触发）。
+       warp-direct-bypass-dependency-gate 1.2：本独立复验只服务 queue 条目——调度器仅对
+       `rule === "queue"` 调转投（直航条目依赖子句已在 `warpGate` 旁路），语义保持。 */
     if (!dependencyVerdictOf(dependencyObservationOf(wsPath), entry.deps).satisfied) {
       return { ok: false, reason: DEPENDENCY_DRIFT_REASON };
     }

@@ -104,6 +104,32 @@ import {
   assert.equal(warpEntryRemovableOf({ state: "unknown" }), false, "未知状态不可操作");
   assert.deepEqual(WARP_BADGES.ready, { key: "ready", label: "待发" });
   assert.deepEqual(WARP_BADGES.waitingSession, { key: "waiting-session", label: "等待会话空闲" });
+
+  /* 直航条目无「等待依赖」子态（warp-direct-bypass-dependency-gate / spec
+     「直航条目无等待依赖子态」）：服务端 `warpWaitOf` 对非 queue 条目恒 null——依赖未达标
+     的直航条目要么点亮（复查旁路）、要么因非依赖原因置灰且快照不带 subState/waiting；
+     面板徽标由 `subState` 二次分派，MUST NOT 从 waiting 字段自行合成等待依赖。 */
+  const directGrayed = projectWarpPanel({
+    warp: {
+      counts: { total: 1 },
+      entries: [{
+        id: "d1",
+        wsId: "ws1",
+        targetKey: "add-f",
+        targetKind: "proposal",
+        targetLabel: "提案 F",
+        buttonName: "Apply",
+        rule: "direct",
+        state: "grayed",
+        enqueuedAt: 1000
+      }]
+    },
+    wsId: "ws1",
+    now: 2000,
+    waitLabels: { dependency: "等待依赖", repair: "等修复" }
+  });
+  assert.equal(directGrayed.rows[0].badgeKey, "grayed", "直航 grayed 条目徽标 = 置灰");
+  assert.notEqual(directGrayed.rows[0].badgeKey, "waiting-dependency", "直航条目不呈等待依赖子态");
 }
 
 /* ── 3. 计数透传与现算兜底 ── */

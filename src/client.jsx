@@ -75,7 +75,7 @@ import {
 import { mergeScene, sceneDiffLevel, planetStateOf, relativeTime, matchWorkspaces, prefixSuggestions, enterDiveTarget, filteredPositions, findRegisteredWorkspace, normalizeWorkspacePath, isWindowsPlatform, setTemplateOverrides, templateForFigure } from "./merge.mjs";
 /* T9 挂载编排（stage4-cosmos-v9-lshape D4/D5）：路径探测 / 双容器挂载 / 单句柄幂等释放
    全部收敛在 constellation-t9.mjs（纯逻辑、可冒烟直测）；本文件只做容器渲染与 effect 接线。 */
-import { disposeT9Handle, mountT9Panel, readT9Bridge, t9EmbedModeOf } from "./constellation-t9.mjs";
+import { disposeT9Handle, mountT9Panel, readT9Bridge, t9ContentVariantOf, t9EmbedModeOf } from "./constellation-t9.mjs";
 /* 模板指定覆盖（add-cosmos-template-reassign）：存储/净化/重掷/选择器数据面/storage 投影
    全部收敛在 template-assign.mjs（纯逻辑、可冒烟直测）；本文件只做 UI 与控制器接线。 */
 import { loadTemplateOverrides, randomTemplateIdOf, saveTemplateOverrides, templateOverridesFromStorageEvent, templatePickerRowsOf } from "./template-assign.mjs";
@@ -3389,8 +3389,10 @@ function ConstellationFloatDock(props) {
   const textareaRef = useRef(null);
   /* T9 九键面板（t9ime 插件可嵌入桥；stage4「L 型」布局）：按钮默认可见（桥可用即呈现），
      草稿经 adapter 与宿主输入面双向同步。`t9View` 是单一状态源——null = 收起；否则
-     `{ mode }`（`parts` = 新版 parts 双容器 → L 型；`legacy` = 旧版单容器 → 并排），
-     mode 在打开瞬间探测并锁定，本次打开期间 MUST NOT 切换路径。 */
+     `{ mode, variant }`（`parts` = 新版 parts 双容器 → L 型；`legacy` = 旧版单容器 → 并排）。
+     mode 与 parts 内容变体门控（`variant: "swapped"` | null）都在打开瞬间探测并锁定，
+     本次打开期间 MUST NOT 切换路径 / 变体（版本偏斜防护：旧版 t9ime 无 capabilities.variant
+     标记 → variant null → 不传参，壳保持 standard 几何）。 */
   const [t9View, setT9View] = useState(null);
   const [t9Bridge, setT9Bridge] = useState(() => readT9IMEBridge());
   /* L 型两块容器（备选区 / 键盘输入区）与旧版单容器（并排）各自持 ref——
@@ -3454,14 +3456,18 @@ function ConstellationFloatDock(props) {
     }
   }, [draft]);
 
-  /* V9 开合：打开瞬间经桥能力探测锁定本次挂载路径（`parts` / `legacy`），关闭即置空。
-     开合期间路径不切换（探测缓存随 `t9View` 生命周期），两分支互不渗透。 */
+  /* V9 开合：打开瞬间经桥能力探测锁定本次挂载路径（`parts` / `legacy`）与 parts 内容变体
+     门控（`swapped` | null），关闭即置空。开合期间路径 / 变体不切换（探测缓存随 `t9View`
+     生命周期），两分支互不渗透。变体门控只在 parts 路径评估：旧版 t9ime（capabilities.variant
+     缺席）→ null → 不传参（面板 standard 分配 + 壳现行 CSS，降级保真零噪音）。 */
   const toggleT9 = () => {
     setT9View((current) => {
       if (current !== null) return null;
       const bridge = t9Bridge !== null ? t9Bridge : readT9IMEBridge();
       const mode = t9EmbedModeOf(bridge);
-      return mode === null ? null : { mode };
+      if (mode === null) return null;
+      const variant = mode === "parts" ? t9ContentVariantOf(bridge) : null;
+      return { mode, variant };
     });
   };
   const closeT9 = () => setT9View(null);
@@ -3469,7 +3475,9 @@ function ConstellationFloatDock(props) {
   /* T9 面板挂载/卸载（stage4 design D5）：面板负责输入与候选，草稿写回仍走宿主
      `inputActions.setDraft`；发送走浮窗同一 `send()`（含空稿/附件观察态守卫）。
      - `parts`：`embedPanelParts({ candidates, input, ... })` 双容器挂载（L 型）；
-     - `legacy`：`embedPanel(container, ...)` 单容器挂载（并排，现状零变化）。
+       `variant` 取打开瞬间锁定的门控结果（"swapped" | null），由 mountT9Panel 纯搬运并入
+       挂载 options（null = 不传字段，旧版面板回落 standard）；
+     - `legacy`：`embedPanel(container, ...)` 单容器挂载（并排，现状零变化；variant 不下发）。
      卸载、开合翻转与组件卸载均经单句柄 `dispose()`（幂等；异常吞并与旧路径同口径）。 */
   useEffect(() => {
     if (t9View === null) return () => {};
@@ -3501,6 +3509,7 @@ function ConstellationFloatDock(props) {
     const handle = mountT9Panel({
       bridge,
       mode: t9View.mode,
+      variant: t9View.mode === "parts" ? t9View.variant : null,
       containers: {
         candidates: t9CandidatesRef.current,
         input: t9InputRef.current,
@@ -4221,10 +4230,13 @@ function ConstellationFloatDock(props) {
       aria-label={title}
     >
       <div className="dsh-cosmos-const-float-backdrop" onClick={close} />
+      {/* 壳属性：data-t9-mode = 锁定路径（parts / legacy）；data-cos-t9-variant = parts 内容变体
+          （门控通过才落值 "swapped"；旧版 t9ime / 门控未通过时属性缺席 → swapped CSS 段不生效）。 */}
       <div
         className="dsh-cosmos-const-float-shell"
         data-t9-open={t9View !== null ? "true" : "false"}
         data-t9-mode={t9View === null ? undefined : t9View.mode}
+        data-cos-t9-variant={t9View === null ? undefined : t9View.variant ?? undefined}
       >
         <div className="dsh-cosmos-const-float-card" onClick={(event) => event.stopPropagation()}>
         <div className="dsh-cosmos-const-float-head">
@@ -7959,6 +7971,31 @@ ${ENGINE_CSS}
 .dsh-cosmos-const-float-t9-input{position:absolute;left:calc(100% + 12px);top:0;z-index:1;
   display:flex;flex-direction:column;height:auto;min-height:100%;min-width:max-content;
   width:clamp(256px,calc(50vw - 316px),max(var(--t9-input-w,320px),calc(5 * var(--t9-key-h,44px) + 36px)))}
+/* ── swapped 内容变体（second-cosmos-lshape-swapped-layout）─────────────────────
+   仅 parts 路径且桥能力 capabilities.variant = true 时由宿主注入
+   data-cos-t9-variant="swapped"；旧版 t9ime（标记缺席）不传参、无该属性 →
+   本节整体不生效，壳保持 standard 几何（降级保真、零噪音）。
+   - 备选容器（卡片正下方、56px 恒高）承载预编辑组合行：candidates-col 唯一子项垂直居中、
+     行自身下边距归零（22px 行落 44px 内容区正中）；容器高度 --cos-t9-cand-h 与
+     calc(var(--t9-cand-strip-h, 44px) + 12px) 语义不变；
+   - 输入右列承载「候选条 + 键区」组（组合行不再占右列）：候选条贴键区组顶部。
+   键区零位移（用户硬门禁）由两条纯宿主侧声明反推，零新增尺寸、零键帽自适应改动：
+   1) **候选条不在右列贡献净高度**——t9ime swapped 把组合行槽位（行高 22px + 4px 下边距 +
+      键区上边距 4px = 相对面板内容顶 30px 的锚点）换成候选条（条高 44px + 键区上边距 4px）；
+      用上下对称负外边距收回「条高 − 组合行槽位 26px」的净增量（缺省 44−26 = 18 → 上下各
+      −9px），键区顶仍落在面板内容顶 + 30px——与 standard 逐像素同一锚点；条视觉上落回
+      组合行原槽位（条内卡片上缘约在面板顶内侧 4px），横滑由条自身承担。公式按
+      --t9-cand-strip-h 推导，宿主覆写条高时零位移仍成立；
+   2) **候选条内在宽度不参与右列 min-width: max-content**——否则候选内容把右列撑宽、
+      键区横向偏移（实测 +92px）；contain:inline-size 让列宽只由键区自然宽决定，横滑与
+      右缘渐隐由条自身承担（复用 t9ime combo-row-width-invariance 的 containment 手法）。
+   两条声明都只作用于 swapped 变体下的面板部件，不改 t9ime 任何尺寸钩子 / 12 枚色彩钩子。 */
+.dsh-cosmos-const-float-shell[data-cos-t9-variant=swapped] .dsh-cosmos-const-float-t9-candidates .dsh-v-t9ime-candidates-col{justify-content:center}
+.dsh-cosmos-const-float-shell[data-cos-t9-variant=swapped] .dsh-cosmos-const-float-t9-candidates .dsh-v-t9ime-panel .dsh-v-t9ime-preedit{margin:0}
+.dsh-cosmos-const-float-shell[data-cos-t9-variant=swapped] .dsh-cosmos-const-float-t9-input .dsh-v-t9ime-cand-key-group .dsh-v-t9ime-candidates{
+  margin-top:calc(13px - var(--t9-cand-strip-h,44px) / 2);
+  margin-bottom:calc(13px - var(--t9-cand-strip-h,44px) / 2)}
+.dsh-cosmos-const-float-shell[data-cos-t9-variant=swapped] .dsh-cosmos-const-float-t9-input .dsh-v-t9ime-candidates{contain:inline-size}
 /* 旧版并排（legacy）：单容器面板在卡片右侧（现状不变）；窄屏折行到下方。 */
 .dsh-cosmos-const-float-shell[data-t9-mode=legacy] .dsh-cosmos-const-float-card{flex:0 1 560px;min-width:0}
 .dsh-cosmos-const-float-t9{flex:0 1 360px;min-width:300px;max-width:360px;align-self:flex-start}

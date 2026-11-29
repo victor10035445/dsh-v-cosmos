@@ -274,8 +274,10 @@ function withEntries(doc, wsId, warp, entries) {
  * → 等待它的目标集合 `[{wsId, targetKey}]`。
  *
  * 口径：
- *  - 输入 = 文档内**非终态**条目（grayed/ready/launching/executing）的 deps 快照——
- *    failed/skipped 残留不再参与调度，自然不唤醒；
+ *  - 输入 = 文档内**非终态**且 **`rule: "queue"`** 条目的 deps 快照——直航条目复查即点亮、
+ *    不构成依赖等待者（warp-direct-bypass-dependency-gate D2：deps 快照仍在册「存而
+ *    不用」，索引层不投影；避免无效触发沿）；
+ *  - `failed/skipped` 残留不再参与调度，自然不唤醒；
  *  - **不独立持久化**：索引每次都从条目集现算（「随条目集变更重算」= 无缓存漂移面），
  *    重启对账时条目 deps 随存储回读，索引自动等价重建（design D2）；
  *  - 同 `(wsId, targetKey)` 对同 slug 去重（同目标多按钮条目共享一份等待关系）。
@@ -287,6 +289,9 @@ export function warpDependencyWaitersOf(doc) {
   for (const [wsId, warp] of Object.entries(doc?.warps ?? {})) {
     for (const entry of Array.isArray(warp?.entries) ? warp.entries : []) {
       if (!entry || entry.state === "failed" || entry.state === "skipped") continue;
+      /* 等待者面 = queue 条目（warp-direct-bypass-dependency-gate 1.3）：直航条目依赖
+         一律旁路，入索引只会产生无效唤醒。 */
+      if (entry.rule !== "queue") continue;
       const deps = Array.isArray(entry.deps) ? entry.deps : [];
       if (deps.length === 0) continue;
       for (const dep of deps) {
