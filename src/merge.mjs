@@ -7,8 +7,10 @@
  * demo/styles/assets/mock-cosmos.js 同构的 scene JSON。
  *
  * 数据流原则（对齐 hive）：会话/工作区事实 100% 来自官方镜像；骨架（恒星/星云/
- * 连线）来自宿主扫描；合并时**以骨架为准**——关联提案不在活跃清单 → 行星回归彗星
- * （边记录保留）；行星失去会话锚点（镜像中消失/归档/blank）→ 移除。
+ * 连线）来自宿主扫描；合并时**以骨架为准**——关联提案不在正式恒星清单 → 行星回归彗星
+ * （边记录保留；正式恒星 = `lifecycle !== "proto"`，星胚 MUST NOT 成为行星挂载目标，
+ * 见 one-ignore-archived-anchor-embryo）；
+ * 行星失去会话锚点（镜像中消失/归档/blank）→ 移除。
  *
  * 天体口径（add-celestial-states spec）：
  *  - 恒星 = 活跃提案 + 星胚（pending 锚点，lifecycle:"proto"）；颜色 = 生命周期四态；
@@ -926,8 +928,8 @@ export function mergeScene({ skeleton, sessions, workspaces, statuses = null, no
     const pos = positions.get(ws.id) ?? [0, 0, 0];
     /* 恒星生命周期装配（3.2）：骨架 star 的 lifecycle/setBy/at 透传；星胚（pending
        锚点）装配为 lifecycle:"proto" 条目（off 随下方图样落位管线统一派生；同名真实
-       目录的锚点已在骨架层剔除，此处再防御一次）。索引顺序 = 骨架恒星在前、星胚在后
-       ——骨架 links 索引不受影响。
+       目录 / 同名归档目录的锚点已在骨架层剔除，此处同名正式恒星再防御一次）。数组顺序 =
+       骨架恒星在前、星胚在后——骨架 `links` 的索引对因此仍指向骨架恒星位。
        `sessionId`（add-cosmos-embryo-cards 2.2）：锚点可选字段**原样透传**（读取端容错
        已在 scan 层完成；此处空值归一为 null）——画布渲染不读该字段（逐字不变），
        面板投影据此把同一探索会话的锚点归并为一张星胚卡片；同时纳入
@@ -1010,9 +1012,18 @@ export function mergeScene({ skeleton, sessions, workspaces, statuses = null, no
     } else {
       for (const star of stars) star.off = starOffset(star.id, 26);
     }
-    const starIndex = new Map(stars.map((star, i) => [star.id, i]));
+    /* 正式恒星 id 集合（one-ignore-archived-anchor-embryo 2.1 / design D4）：
+       `lifecycle !== "proto"` 即**正式恒星**。行星挂载的在册判定**仅认正式恒星**——
+       星胚（proto）MUST NOT 成为行星挂载目标（spec「星胚不构成行星挂载目标」）：
+       关联边引用的 slug 仅以星胚形态在册时按「无在册关联」处理 → 行星回归彗星
+       （关联边记录保留，可被启发式重新认领到正式提案）。本集合取代旧 `starIndex`
+       的**唯一消费点**（原 `liveProposals` 过滤）；`starIndex` 随之退役删除（links 校验
+       按 `stars.length` 边界、图样落位直接遍历 stars 数组，均不经该索引）。 */
+    const formalStarIds = new Set(
+      stars.filter((star) => star.lifecycle !== "proto").map((star) => star.id)
+    );
 
-    /* 关联条目 → 行星 / 回归彗星（以骨架为准：关联提案不在活跃清单 → 彗星）。 */
+    /* 关联条目 → 行星 / 回归彗星（以骨架为准：关联提案不在正式恒星清单 → 彗星）。 */
     const planets = [];
     const regressedComets = [];
     const associatedBySession = new Map();
@@ -1023,10 +1034,12 @@ export function mergeScene({ skeleton, sessions, workspaces, statuses = null, no
     }
     for (const [sessionId, proposals] of associatedBySession) {
       const renderableSession = renderable.get(sessionId);
-      const liveProposals = proposals.filter((proposal) => starIndex.has(proposal));
+      /* 在册判定 = 命中正式恒星（proto 星胚被排除）——畸形关联（引用仅以星胚形态在册的
+         slug）不得让行星挂上星胚，按无在册关联处理。 */
+      const liveProposals = proposals.filter((proposal) => formalStarIds.has(proposal));
       if (!renderableSession) continue; // 行星失去会话锚点（消失/归档/blank）→ 移除
       if (liveProposals.length === 0) {
-        regressedComets.push(sessionId); // 提案归档 → 行星回归彗星（边记录保留）
+        regressedComets.push(sessionId); // 提案归档 / 仅剩星胚 → 行星回归彗星（边记录保留）
         continue;
       }
       const summary = renderableSession.summary;

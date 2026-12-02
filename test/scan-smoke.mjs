@@ -1,13 +1,16 @@
 /**
- * scan.mjs 冒烟（add-cosmos-entry 2.1–2.3 + 2.7 / add-celestial-states 2.4）：
- * 清单口径 / 勾选统计 / 归档计数 / 骨架装配 / 连线派生 / slug 匹配 / birthtime 窗口 /
- * 生命周期 state 三枚举与非法兜底 / pending 目录枚举 / pending 同名目录剔除。
+ * scan.mjs 冒烟（add-cosmos-entry 2.1–2.3 + 2.7 / add-celestial-states 2.4 /
+ * one-ignore-archived-anchor-embryo 3.1）：
+ * 清单口径 / 勾选统计 / 归档计数 / 归档 slug 集合派生 / 骨架装配 / 连线派生 / slug 匹配 /
+ * birthtime 窗口 / 生命周期 state 三枚举与非法兜底 / pending 目录枚举 / pending 同名目录剔除
+ * （含归档目录：剥日期前缀 slug + 目录名全等兜底）。
  * 运行：node test/scan-smoke.mjs（任何断言失败 → 非零退出）。
  */
 import assert from "node:assert/strict";
 import {
   collectProposalNames,
   archiveCountOf,
+  collectArchiveSlugs,
   countCheckboxes,
   lifecycleOf,
   scanProposal,
@@ -36,6 +39,24 @@ assert.deepEqual(collectProposalNames([]), [], "空目录 → 空");
 /* ── archiveCountOf：一级子目录计数（散文件/隐藏目录不计） ── */
 assert.equal(archiveCountOf([dirent("2026-09-01-a"), dirent("2026-09-02-b"), dirent(".tmp"), dirent("notes.txt", false)]), 2, "归档计数");
 assert.equal(archiveCountOf(null), 0, "archive 缺失 → 0");
+
+/* ── collectArchiveSlugs：归档 slug 集合双键派生（one-ignore-archived-anchor-embryo 3.1 /
+      design D1）——每目录名产出「剥 YYYY-MM-DD- 前缀 slug」+「目录名整体」；只认目录、
+      剔除 `.` 开头隐藏目录；非数组 → 空 Set（容错）。 ── */
+assert.deepEqual(
+  [...collectArchiveSlugs([dirent("2026-09-01-add-x"), dirent("no-date-name"), dirent(".tmp"), dirent("notes.txt", false)])].sort(),
+  ["2026-09-01-add-x", "add-x", "no-date-name"],
+  "归档 slug 双键派生（剥日期前缀 + 目录名整体），散文件与隐藏目录剔除"
+);
+assert.deepEqual(
+  [...collectArchiveSlugs([dirent("2026-09-01-")])],
+  ["2026-09-01-"],
+  "剥前缀为空 → 只留目录名整体（不产空键）"
+);
+assert.equal(collectArchiveSlugs(null).size, 0, "非数组 → 空 Set（容错）");
+assert.equal(collectArchiveSlugs([]).size, 0, "空目录 → 空 Set");
+assert.equal(collectArchiveSlugs([null, { name: 42 }, dirent("ok-dir")]).size, 1, "非法条目跳过（只留合法目录名）");
+assert.equal(collectArchiveSlugs("junk").size, 0, "非数组字符串 → 空 Set（SHALL NOT 抛错）");
 
 /* ── countCheckboxes：任意缩进同口径 + 容错 ── */
 /* 宽容口径：`]` 后不要求空格（`- [x]e` 同样计入）——tasks.md 演进容错（R3）。 */
@@ -104,6 +125,47 @@ assert.deepEqual(
 );
 assert.deepEqual(pendingItemsOf(null, []), [], "pending 条目缺失 → 空");
 
+/* ── pendingItemsOf 第三参 archivedNames（one-ignore-archived-anchor-embryo 1.2/3.1）：
+      剔除条件扩展为 activeNames ∪ archivedNames——归档 slug 锚点不再复活星胚；
+      活跃剔除行为不变；孤儿锚点（无同名目录）照常保留；缺省/非法参数按空集容错。 ── */
+const archiveAnchors = [
+  { name: "add-dated", by: "cosmos-explore", at: 100 }, // 命中 archive/2026-01-05-add-dated（剥前缀）
+  { name: "legacy-name", by: "cosmos-explore", at: 200 }, // 命中无日期前缀的归档目录（全名兜底）
+  { name: "add-live", by: "cosmos-explore", at: 300 }, // 命中活跃提案目录（既有行为）
+  { name: "add-orphan", by: "cosmos-explore", at: 400 } // 无同名目录 → 照常预占位
+];
+const archivedNames = collectArchiveSlugs([dirent("2026-01-05-add-dated"), dirent("legacy-name")]);
+assert.deepEqual(
+  pendingItemsOf(archiveAnchors, new Set(["add-live"]), archivedNames),
+  [{ name: "add-orphan", by: "cosmos-explore", at: 400, sessionId: null }],
+  "归档 slug 锚点剔除（剥日期前缀 / 目录名全等兜底）+ 活跃剔除行为不变 + 孤儿锚点照常保留"
+);
+assert.deepEqual(
+  pendingItemsOf([{ name: "add-dated", at: 100 }], new Set(), undefined),
+  [{ name: "add-dated", by: null, at: 100, sessionId: null }],
+  "archivedNames 缺省 → 按空集处理（向后兼容，不回退既有剔除面）"
+);
+assert.deepEqual(
+  pendingItemsOf([{ name: "add-dated", at: 100 }], new Set(), "junk").map((item) => item.name),
+  ["add-dated"],
+  "archivedNames 非法类型（非 Set / 非数组）→ 按空集处理（SHALL NOT 抛错）"
+);
+assert.deepEqual(
+  pendingItemsOf([{ name: "add-dated", at: 100 }], [], ["add-dated"]),
+  [],
+  "数组形态 archivedNames 同样参与剔除（与 Set 等价的容错入口）"
+);
+assert.deepEqual(
+  pendingItemsOf([{ name: "add-revived", at: 1 }], new Set(["add-revived"]), new Set(["add-revived"])),
+  [],
+  "活跃优先于归档（归档后重建同名提案：两集合皆命中 → 仍剔除，无顺序冲突）"
+);
+assert.deepEqual(
+  pendingItemsOf([{ name: "add-new", at: 500 }], new Set(["add-live"]), archivedNames),
+  [{ name: "add-new", by: null, at: 500, sessionId: null }],
+  "归档集合不误伤无关锚点"
+);
+
 /* ── scanWorkspace：目录缺失 → 空骨架不抛错；state/pending 接线 ── */
 const readers = {
   readChangesDir: (path) => [dirent("add-a"), dirent("add-b"), dirent("archive"), dirent(".hid")],
@@ -133,6 +195,51 @@ assert.equal(missing.archives, 0);
 assert.deepEqual(missing.pending, [], "pending 目录缺失 → 空（不抛错）");
 const noReadersPending = scanWorkspace({ id: "ws3", path: "C:/x" }, { readChangesDir: () => [] });
 assert.deepEqual(noReadersPending.pending, [], "readPendingDir 未注入 → pending 空数组");
+
+/* ── scanWorkspace 归档 slug 接线（one-ignore-archived-anchor-embryo 1.3/3.1 / design D3）：
+      复用已读取的 archiveEntries 派生归档 slug 集合传入 pendingItemsOf——归档残锚不入骨架
+      pending、孤儿锚点照常预占位；readArchiveDir 仍只调用一次（零额外 IO）。 ── */
+{
+  let archiveReads = 0;
+  const archiveWired = scanWorkspace(
+    { id: "ws-arch", path: "C:/arch" },
+    {
+      readChangesDir: () => [dirent("add-live")],
+      readArchiveDir: () => {
+        archiveReads += 1;
+        return [dirent("2026-02-01-add-gone"), dirent("2026-02-02-add-old")];
+      },
+      readTasks: () => null,
+      readBirthMs: () => null,
+      readState: () => null,
+      readPendingDir: () => [
+        { name: "add-gone", by: "cosmos-explore", at: 10 }, // 归档 slug 残锚 → 剔除
+        { name: "add-old", by: "cosmos-explore", at: 20 }, // 归档 slug 残锚 → 剔除
+        { name: "add-live", by: "cosmos-explore", at: 30 }, // 活跃目录 → 剔除（行为不变）
+        { name: "add-orphan", by: "cosmos-explore", at: 40 } // 孤儿锚点 → 照常预占位
+      ]
+    }
+  );
+  assert.deepEqual(
+    archiveWired.pending,
+    [{ name: "add-orphan", by: "cosmos-explore", at: 40, sessionId: null }],
+    "归档 slug 残锚不入骨架 pending（孤儿锚点照常保留、活跃剔除行为不变）"
+  );
+  assert.deepEqual(archiveWired.stars.map((star) => star.id), ["add-live"], "活跃恒星清单不受归档集合影响");
+  assert.equal(archiveWired.archives, 2, "星云计数口径不变（同一次 readArchiveDir 结果）");
+  assert.equal(archiveReads, 1, "readArchiveDir 只调用一次（复用已读结果，零额外 IO）");
+}
+{
+  const noArchiveDir = scanWorkspace(
+    { id: "ws-noarch", path: "C:/noarch" },
+    {
+      readChangesDir: () => [],
+      readArchiveDir: () => null,
+      readPendingDir: () => [{ name: "add-x", at: 5 }]
+    }
+  );
+  assert.deepEqual(noArchiveDir.pending.map((item) => item.name), ["add-x"], "归档目录缺失 → 归档集合空（不剔除，容错）");
+}
 
 /* ── joinPendingDir：路径拼装单点 ── */
 assert.equal(joinPendingDir("C:/ws/"), "C:/ws/openspec/pending-changes", "尾部斜杠归一");

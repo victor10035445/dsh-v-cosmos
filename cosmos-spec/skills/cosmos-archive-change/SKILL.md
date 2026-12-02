@@ -1,6 +1,6 @@
 ---
 name: cosmos-archive-change
-description: OpenSpec 归档工作流的 cosmos 变体：无需任何状态动作（归档提案退出活跃清单，恒星并入星云）。
+description: OpenSpec 归档工作流的 cosmos 变体：无需状态回填，归档后以刚归档提案名清理残锚（归档提案退出活跃清单，恒星并入星云）。
 license: MIT
 compatibility: Requires openspec CLI.
 metadata:
@@ -13,16 +13,20 @@ metadata:
 汇总提案最终主要交付内容，在提案目录创建archive.md文档，并读取（read 工具）OPENSPEC_PATH/openspec-archive-change/SKILL.md，同步spec（包括delta 如有需要）归档这个提案。落盘的 archive.md 及其他归档文档 MUST NOT 携带 OPENSPEC_PATH 令牌——写解析后的真实路径或相对路径（CONTRACT §9 持久工件禁令）。
 
 然后按以下流程调整提案状态：
-**状态步骤：无需动作**
+**状态步骤：无需状态回填（归档提案退出活跃清单，不写 `.state.json`）；归档完成后清理残锚（固定动作）**
 
 - 归档提案移入 `openspec/changes/archive/` 后即退出活跃清单——Cosmos 中对应恒星
   消失（播放消亡流星）、星云计数 +1；归档提案**不需要状态文件**；
 - `.state.json` 随提案目录一起移入 archive（保留原状态，供历史追溯）；
 - 渲染端扫描口径排除 `archive/` 与 `.` 开头隐藏目录，归档目录内的 `.state.json`
   不会被读取为活跃恒星。
-
-**可选手滑（不建议默认做）**：归档前若发现 `openspec/pending-changes/` 有该提案
-的残留锚点（正常情况下 ff 已清理），可顺手删除。
+- **清理残锚（MUST；归档完成后、会话扫尾之前执行）**：以**刚归档提案名**删除
+  `openspec/pending-changes/<slug>.json`——存在才删，缺失按幂等通过（无删除动作、
+  不报错）。仅删该锚点单文件，MUST NOT 触碰 `.state.json`（随提案目录归档保留）与
+  `changes/` 任何内容；slug 校验复用 CONTRACT §6.3 白名单口径
+  （`^[A-Za-z0-9][A-Za-z0-9._-]*$` 且不含 `..`）。该动作是技能按流程节点显式执行的
+  动词（CONTRACT §6.4 路径（四），与 ff 技能的锚点删除同级），不属于「MUST NOT 以
+  推导方式写入」红线。
 
 ## 会话扫尾（提案归档完成后执行；可选，依赖 cosmos 插件）
 

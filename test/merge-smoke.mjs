@@ -8,7 +8,9 @@
  * 恒星图样落位（two-use-cosmos-template-star-layout：模板分配确定性、规范序落位、追加
  *    稳定、溢出环形外扩、星胚点燃一致、降级路径、图样线交付与尺度定标数值面）、
  * 搜索前缀候选（add-cosmos-search-prefix-suggest：末 token 严格前缀、名称 ∪ 星胚 slug
- *    候选域、前序 token 不收窄、同文本去重与确定性平局、字典序 + 4 条截断）。
+ *    候选域、前序 token 不收窄、同文本去重与确定性平局、字典序 + 4 条截断）、
+ * 星胚不构成行星挂载目标（one-ignore-archived-anchor-embryo：关联仅指向 proto → 回归
+ *    彗星、混合关联仅挂正式恒星、正式关联与关联边保留语义不变）。
  * 运行：node test/merge-smoke.mjs
  */
 import assert from "node:assert/strict";
@@ -357,6 +359,92 @@ const protoActOfScene = (scene, id = "embryo-a") => scene.workspaces[0].stars.fi
 
   /* 差分：act 翻转 → 属性级 patch（星胚呼吸动画不重建） */
   assert.equal(sceneDiffLevel(busy, idle), "patch", "星胚 act 1 → 0 → patch（starPropertySignature 已含 act）");
+}
+
+/* ── 星胚不构成行星挂载目标（one-ignore-archived-anchor-embryo 2.1/3.2 / spec
+      「星胚不构成行星挂载目标」）：关联边引用的 slug 仅以星胚形态在册 → 该会话按无在册
+      关联处理（行星不挂星胚、回归彗星）；混合关联 → 仅挂正式恒星、不产行星-星胚连线；
+      正式关联逐字不变；关联边记录保留（防御非永久拉黑）。 ── */
+{
+  const liveStar = { id: "add-live", name: "add-live", lifecycle: "created", setBy: null, at: NOW, tasks: [0, 1] };
+  const anchor = { name: "add-archived", by: "cosmos-explore", at: NOW - 5 * MIN };
+  const mountScene = ({ associations, stars = [liveStar], pending = [anchor] }) => mergeScene({
+    skeleton: {
+      workspaces: [{
+        id: "ws1",
+        name: "ws-one",
+        path: "C:/ws",
+        stars,
+        pending,
+        archives: 1,
+        links: [],
+        associations
+      }]
+    },
+    sessions: { ids: ["s-assoc"], byId: { "s-assoc": { displayTitle: "已归档提案的会话", running: true, updatedAt: NOW } } },
+    workspaces: { items: [{ workspaceId: "ws1", sessionIds: ["s-assoc"] }], archivedSessionIds: [] },
+    now: NOW
+  });
+
+  /* ① 关联边仅指向 proto 星胚（畸形关联）：不成为行星、回归彗星、无行星-星胚连线 */
+  const protoOnly = mountScene({ associations: [{ proposal: "add-archived", sessionId: "s-assoc", origin: "heuristic" }] });
+  const protoOnlyWs = protoOnly.workspaces[0];
+  assert.ok(
+    protoOnlyWs.stars.some((star) => star.id === "add-archived" && star.lifecycle === "proto"),
+    "星胚仍在册（挂载防御不影响骨架恒星装配）"
+  );
+  assert.ok(
+    !protoOnlyWs.planets.some((planet) => planet.id === "s-assoc"),
+    "关联边仅指向 proto → 不成为行星（MUST NOT 把行星挂上星胚）"
+  );
+  assert.ok(
+    protoOnlyWs.comets.some((comet) => comet.id === "s-assoc"),
+    "关联边仅指向 proto → 该会话回归彗星"
+  );
+  assert.ok(
+    protoOnlyWs.planets.every((planet) => !planet.stars.includes("add-archived")),
+    "无行星-星胚连线（planet.stars 不含 proto slug）"
+  );
+  assert.equal(
+    protoOnlyWs.stars.find((star) => star.id === "add-archived").act,
+    0,
+    "星胚 act 仍按锚点推导（无探索会话 → 0；未被畸形关联的行星计数点亮）"
+  );
+
+  /* ② 混合关联（正式恒星 + proto slug）：行星保留、仅挂正式恒星、不回归彗星、不产星胚连线 */
+  const mixed = mountScene({
+    associations: [
+      { proposal: "add-live", sessionId: "s-assoc", origin: "heuristic" },
+      { proposal: "add-archived", sessionId: "s-assoc", origin: "heuristic" }
+    ]
+  });
+  const mixedWs = mixed.workspaces[0];
+  const mixedPlanet = mixedWs.planets.find((planet) => planet.id === "s-assoc");
+  assert.ok(mixedPlanet, "混合关联仍有正式恒星锚点 → 行星保留");
+  assert.deepEqual(mixedPlanet.stars, ["add-live"], "行星仅挂正式恒星（proto slug 被过滤，不产星胚连线）");
+  assert.ok(!mixedWs.comets.some((comet) => comet.id === "s-assoc"), "混合关联不回归彗星");
+  assert.equal(mixedWs.stars.find((star) => star.id === "add-live").act, 1, "正式恒星 act 聚合不变（忙碌行星点亮）");
+  assert.equal(mixedWs.stars.find((star) => star.id === "add-archived").act, 0, "星胚 act 不被挂载面膨胀");
+
+  /* ③ 正式关联行为逐字不变（对照基线） */
+  const formalOnly = mountScene({ associations: [{ proposal: "add-live", sessionId: "s-assoc", origin: "heuristic" }] });
+  const formalPlanet = formalOnly.workspaces[0].planets.find((planet) => planet.id === "s-assoc");
+  assert.deepEqual(formalPlanet.stars, ["add-live"], "正式关联：行星挂正式恒星（口径不变）");
+  assert.equal(formalPlanet.state, "busy", "行星状态推导不变（running → busy）");
+  assert.equal(formalOnly.workspaces[0].stars.find((star) => star.id === "add-live").act, 1, "正式恒星 act=1");
+
+  /* ④ 关联边保留语义（防御非永久拉黑）：同 slug 后续被重建为正式提案 → 行星正常捕获成星 */
+  const revived = mountScene({
+    associations: [{ proposal: "add-archived", sessionId: "s-assoc", origin: "heuristic" }],
+    stars: [liveStar, { id: "add-archived", name: "add-archived", lifecycle: "created", setBy: null, at: NOW + MIN, tasks: [0, 2] }],
+    pending: []
+  });
+  assert.deepEqual(
+    revived.workspaces[0].planets.find((planet) => planet.id === "s-assoc").stars,
+    ["add-archived"],
+    "关联边保留：同 slug 重建为正式提案 → 行星正常捕获成星（不被防御永久拉黑）"
+  );
+  assert.ok(!revived.workspaces[0].comets.some((comet) => comet.id === "s-assoc"), "重建后在册 → 不再是彗星");
 }
 
 /* ── 星胚归并分组（add-cosmos-embryo-cards 2.2/2.3）：同会话归并 / 旧锚点自组 /

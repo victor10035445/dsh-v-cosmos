@@ -15,8 +15,13 @@ metadata:
 并且按以下流程调整提案状态：
 **状态步骤：探索结论建议创建提案时，写待创建锚点**
 
-当探索的回复建议创建某个提案（给出 kebab-case slug）时，在该工作区写入锚点文件：
+当探索的回复建议创建某个提案（给出 kebab-case slug）时，先做**在册守卫**，再在该工作区
+写入锚点文件：
 
+- **守卫（前置，MUST，CONTRACT §3）**：检查 `openspec/changes/<slug>/` 是否存在——
+  存在（同名提案已在册）→ MUST NOT 写入锚点：跳过写入并在回复中注明「`<slug>` 已有
+  同名提案目录，未落星胚锚点」；不存在 → 照常写入。`openspec/changes/archive/` 不参与
+  检查（对已归档 slug 的重复探索属合法的新提案建议，slug 分叉由 ff 流程处理）。
 - 路径：`openspec/pending-changes/<slug>.json`
 - 内容：`{ "name": "<slug>", "by": "cosmos-explore", "at": <epoch 毫秒>, "sessionId": $env:DSH_SESSION_ID }`
   （`sessionId` 取当前写入会话 id——与锚点写入同为会话动作，供 Cosmos 把同一探索
@@ -36,7 +41,8 @@ metadata:
   - 文件为 UTF-8 无 BOM 的合法 JSON；
   - 一文件一条目——多个建议各写各的文件，并发安全；
   - 目录 `openspec/pending-changes/` 不存在时创建；
-  - 同 slug 已有锚点时覆盖写入（内容一致语义，无害）；
+  - 同 slug 已有锚点时覆盖写入（内容一致语义），**仅当无同名提案目录在册时**无害
+    （在册时由上方守卫禁止写入，MUST NOT 覆盖）；
   - `sessionId` SHOULD 为当前主会话 id（`$env:DSH_SESSION_ID`），MUST NOT 手填
     其他会话 id（子会话场景不另行支持）。
 

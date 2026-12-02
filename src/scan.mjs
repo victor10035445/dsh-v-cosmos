@@ -13,7 +13,10 @@
  *    （design 修订：原「一级统计 + 嵌套计入总数」两口径并存会让嵌套未勾项永远
  *    无法 complete，修订为同口径）；
  *  - pending：`<ws>/openspec/pending-changes/*.json` 待创建锚点（{name, by, at, sessionId?,
- *    requires?}，一文件一条目）；同名真实提案目录的锚点剔除（目录优先）；`sessionId`
+ *    requires?}，一文件一条目）；同名真实提案目录的锚点剔除（目录优先），
+ *    one-ignore-archived-anchor-embryo 起目录优先**含归档目录**——归档目录名剥去
+ *    `YYYY-MM-DD-` 日期前缀后的 slug（另含目录名整体全等兜底）与活跃提案名同权剔除
+ *    （提案归档后残锚不复活血星胚）；`sessionId`
  *    为可选加法扩展（add-cosmos-embryo-cards 2.1：字符串非空才采纳，否则 null——读取方
  *    容错，旧锚点零迁移）；`requires` 为可选依赖声明（first-add-proposal-dependency-
  *    declaration 3.3：形状 `[{ slug, state }]`，归一化/容错唯一定义点 =
@@ -68,6 +71,48 @@ export function archiveCountOf(entries) {
 
 /** checkbox 行（任意缩进，`- [x]` / `- [ ]` / `* [X]` / `+ [ ]` 同口径）。 */
 const CHECKBOX_RE = /^\s*[-*+]\s+\[([ xX])\]/;
+
+/** openspec CLI 归档目录名的日期前缀（`archive/<YYYY-MM-DD>-<slug>`）。 */
+const ARCHIVE_DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}-/;
+
+/**
+ * 归档 slug 集合派生（纯函数，one-ignore-archived-anchor-embryo 1.1 / design D1）：
+ * `archive/` 目录项 → 可用于锚点剔除的 slug 集合。
+ *
+ * 口径：
+ *  - 与 `archiveCountOf` 同源：只认目录（`isDirectory()` 为 false 的散文件剔除）与
+ *    非 `.` 开头隐藏目录；
+ *  - 每个目录名产出**双键**：①剥去 `YYYY-MM-DD-` 日期前缀后的 slug（openspec CLI
+ *    归档命名 = `archive/<日期>-<提案名>`）；②目录名整体（非规范命名的兜底匹配）；
+ *  - Set 语义去重，调用方 O(1) 匹配；容错：非数组 → 空 Set（与其余读取面同款
+ *    「不可读按缺失」纪律，SHALL NOT 抛错）。
+ * @param {Array<{name: string, isDirectory?: function(): boolean}>} entries `archive/` 目录项
+ * @returns {Set<string>} 归档 slug 集合（含剥前缀 slug 与目录名全名）
+ */
+export function collectArchiveSlugs(entries) {
+  const list = Array.isArray(entries) ? entries : [];
+  const slugs = new Set();
+  for (const entry of list) {
+    if (!entry || typeof entry.name !== "string" || !entry.name) continue;
+    if (entry.name.startsWith(".")) continue;
+    if (typeof entry.isDirectory === "function" && !entry.isDirectory()) continue;
+    slugs.add(entry.name);
+    const stripped = entry.name.replace(ARCHIVE_DATE_PREFIX_RE, "");
+    if (stripped) slugs.add(stripped);
+  }
+  return slugs;
+}
+
+/**
+ * 名称集合归一（私有；`activeNames` / `archivedNames` 共用的容错入口）：
+ * Set 原样采纳；数组转 Set；其余（缺失 / 非法类型）→ 空集。
+ * @param {unknown} names
+ * @returns {Set<string>}
+ */
+function toNameSet(names) {
+  if (names instanceof Set) return names;
+  return new Set(Array.isArray(names) ? names : []);
+}
 
 /** 生命周期枚举（cosmos-spec 契约 v1；`proto` 仅由 merge 层星胚装配产出，不入磁盘枚举）。 */
 const LIFECYCLE_STATES = new Set(["created", "reviewed", "executed"]);
@@ -183,24 +228,35 @@ export function collectPendingNames(entries) {
 
 /**
  * pending 锚点条目归一（纯函数，add-celestial-states 2.2 / add-cosmos-embryo-cards 2.1 /
- * first-add-proposal-dependency-declaration 3.3）：
+ * first-add-proposal-dependency-declaration 3.3 / one-ignore-archived-anchor-embryo 1.2）：
  * `readPendingDir` 产出的原始条目 → 合法 `{name, by, at, sessionId, requires?}` 列表
- * （非法文件跳过）；同名真实提案目录的锚点剔除（目录优先）。
+ * （非法文件跳过）；同名真实提案目录的锚点剔除（目录优先），目录优先自本变更起
+ * **含归档目录**——`archivedNames` 命中的锚点同样剔除（提案归档后残锚不复活血星胚）。
+ *
+ * 剔除判定顺序 = 先活跃集合、后归档集合（design D5：归档后重建同名提案时星胚仍被
+ * 活跃目录屏蔽，两集合无顺序冲突，分列只为表达优先级）。
+ *
+ * `archivedNames` 读取方容错：缺失 / 非 Set / 非数组 → 按空集处理（与 `activeNames`
+ * 同款纪律，既有调用与冒烟测试向后兼容）。
  * `sessionId` 读取方容错：字符串非空才采纳，缺失/空值/非字符串一律归一为 null
  * （= 无关联，该锚点独立成星胚卡片），SHALL NOT 抛错。
  * `requires` 依赖声明：归一化/容错唯一定义点在 dep-resolve.mjs（非数组 / 条目非法 /
  * 同 slug 重复 → 整份按无声明处理）；合法才落键（缺省不落键 = 存储最小形）。
  * @param {Array<{name?: unknown, by?: unknown, at?: unknown, sessionId?: unknown, requires?: unknown}>} items 原始条目
- * @param {Set<string>} activeNames 活跃提案名集合（目录优先剔除基准）
+ * @param {Set<string>|string[]} [activeNames] 活跃提案名集合（目录优先剔除基准）
+ * @param {Set<string>|string[]} [archivedNames] 归档 slug 集合（`collectArchiveSlugs` 产物；
+ *        目录优先含归档的剔除基准）
  * @returns {Array<{name: string, by: string|null, at: number|null, sessionId: string|null, requires?: Array<{slug: string, state: string}>}>}
  */
-export function pendingItemsOf(items, activeNames) {
-  const active = activeNames instanceof Set ? activeNames : new Set(Array.isArray(activeNames) ? activeNames : []);
+export function pendingItemsOf(items, activeNames, archivedNames) {
+  const active = toNameSet(activeNames);
+  const archived = toNameSet(archivedNames);
   const list = Array.isArray(items) ? items : [];
   const out = [];
   for (const item of list) {
     if (!item || typeof item.name !== "string" || !item.name) continue;
-    if (active.has(item.name)) continue; // 同名真实提案目录存在 → 锚点剔除（目录优先）
+    if (active.has(item.name)) continue; // 同名真实提案目录存在 → 锚点剔除（目录优先，先查活跃）
+    if (archived.has(item.name)) continue; // 同名归档目录存在 → 锚点剔除（目录优先含归档）
     const at = Number(item.at);
     const entry = {
       name: item.name,
@@ -223,6 +279,10 @@ export function pendingItemsOf(items, activeNames) {
  *    requires?}` 原始条目列表（目录缺失/不可读 → null，非法文件由调用方跳过）。
  * 目录缺失 → 该工作区产出空骨架（`stars: []`、`archives: 0`、`pending: []`），
  * SHALL NOT 抛错（对齐 hive「无 openspec 目录者空组不抛错」两侧分写口径）。
+ *
+ * 归档 slug 集合（one-ignore-archived-anchor-embryo 1.3 / design D3）：**复用**上方已读取
+ * 的 `archiveEntries`（星云计数同源）派生并传入 `pendingItemsOf`——零额外 IO，宿主
+ * readers 注入形状不变。
  *
  * @param {{ id: string, name?: string, path: string, title?: string }} workspace 在册工作区实体投影
  * @param {object} readers 读回调组
@@ -253,6 +313,8 @@ export function scanWorkspace(workspace, readers) {
     pendingItems = null;
   }
   const activeNames = new Set(collectProposalNames(changeEntries));
+  /* 归档 slug 集合与星云计数同源（同一次 readArchiveDir 结果），不新增任何 IO。 */
+  const archivedNames = collectArchiveSlugs(archiveEntries);
   const stars = [...activeNames].map((proposalName) =>
     scanProposal(proposalName, joinProposalDir(changesDir, proposalName), readers?.readTasks, readers?.readBirthMs, readers?.readState)
   );
@@ -262,7 +324,7 @@ export function scanWorkspace(workspace, readers) {
     path,
     stars,
     archives: archiveCountOf(archiveEntries),
-    pending: pendingItemsOf(pendingItems, activeNames)
+    pending: pendingItemsOf(pendingItems, activeNames, archivedNames)
   };
 }
 
