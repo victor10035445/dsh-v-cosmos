@@ -43,9 +43,10 @@
  * 「皮肤」页签是**即时生效**的轻量偏好（无草稿-保存模式）：卡片选中 → face.select(id)
  * → 写 `saveCosmosSettings` + 已打开整页热切。
  */
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { buttonModelOf } from "./actions.mjs";
 import { PRE_STATES } from "./buttons.mjs";
+import { interpolateTemplate } from "./config-transfer.mjs";
 import { catalogOptions, describeButtonModel, highestEffort } from "./model-catalog.mjs";
 import { COSMOS_DEFAULT_SKIN, COSMOS_SKINS, skinCardOf } from "./cosmos/skin-registry.mjs";
 import { COSMOS_LAUNCH_MODES } from "./settings.mjs";
@@ -354,6 +355,21 @@ export const COSMOS_SETTINGS_CSS = `
 .cs-pathsInput:disabled{opacity:.55;cursor:not-allowed}
 .cs-pathsHint{font-size:12px;line-height:16px;color:var(--dsw-alias-label-tertiary)}
 .cs-pathsWarn{font-size:12px;line-height:16px;color:var(--dsw-alias-state-warning-primary)}
+/* ── 「通用」页签·配置快照区（add-cosmos-config-import-export 2.1–2.4）：导出 / 导入
+      两个入口 + 行内预览（条数 / 回退明细 / 将被清空的节）+ 结果与错误行。与路径区同族
+      fieldset 骨架（浅描边圆角），触控目标 ≥44px；导入两段式（预览确认后才写入）。 ── */
+.cs-transfer{display:flex;flex-direction:column;gap:6px;margin:2px 0 0;padding:8px 10px;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:10px}
+.cs-transfer[data-unavailable=true]{opacity:.75}
+.cs-transferLegend{padding:0 4px;font-size:12px;line-height:16px;color:var(--dsw-alias-label-secondary)}
+.cs-transferActions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.cs-transferActions .cs-btn{min-height:44px;padding:6px 12px;font-size:13px}
+.cs-transferPreview{display:flex;flex-direction:column;gap:6px;padding:8px 9px;
+  border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-base)}
+.cs-transferTitle{font-size:13px;font-weight:600;line-height:18px;color:var(--dsw-alias-label-primary)}
+.cs-transferLine{font-size:12px;line-height:16px;color:var(--dsw-alias-label-secondary)}
+.cs-transferList{margin:0;padding-left:16px;font-size:12px;line-height:18px;color:var(--dsw-alias-label-secondary)}
+.cs-transferFallbacks{display:flex;flex-direction:column;gap:2px}
 `;
 
 /**
@@ -517,6 +533,318 @@ export function CosmosPathsSection(props) {
   );
 }
 
+/* ── 配置快照区（add-cosmos-config-import-export 2.1–2.4 / spec「设置页配置快照入口」
+      「导入确认预览与结果报告」） ── */
+
+/** 导入/导出错误码 → 词典键 + 中文基线（诊断原文按 code 追加，见 transferErrorTextOf）。 */
+const TRANSFER_ERROR_COPY = Object.freeze({
+  "invalid-json": ["configTransferInvalidJson", "不是有效的 Cosmos 配置快照（JSON 解析失败）"],
+  "invalid-kind": ["configTransferInvalidKind", "不是有效的 Cosmos 配置快照（kind 不符）"],
+  "invalid-version": ["configTransferInvalidVersion", "不是有效的 Cosmos 配置快照（版本不受支持）"],
+  "invalid-sections": ["configTransferInvalidSections", "不是有效的 Cosmos 配置快照（sections 形状非法）"],
+  "unknown-section": ["configTransferUnknownSection", "快照含未知节"],
+  "invalid-section": ["configTransferInvalidSection", "快照节校验失败"],
+  "dangling-warp-plan": ["configTransferDangling", "曲率计划引用了快照中不存在的动作条"],
+  drift: ["configTransferDrift", "当前配置含不可保存的漂移值（设置页标「不可用」的项），请先修复再导出"],
+  "not-writable": ["configTransferNotWritable", "配置快照在此连接不可用（配置通道只读或未升级）：页面其余设置不受影响。"],
+  unavailable: ["configTransferUnavailable", "配置仍在读取中，请稍候"],
+  "not-supported": ["configTransferNoSections", "此连接不支持整份替换导入（配置通道未提供多节原子写入）：仍可导出。"],
+  "no-preview": ["configTransferNoPreview", "请先选择快照文件并完成预览"],
+  conflict: ["configTransferConflict", "保存未生效，请重试"],
+  "write-failed": ["configTransferWriteFailed", "导入失败"]
+});
+
+/** 传输节 → 词典键 + 中文基线（预览清空清单与回退明细行共用）。 */
+const TRANSFER_SECTION_LABELS = Object.freeze({
+  buttons: ["configTransferSectionButtons", "按钮"],
+  constellationButtons: ["configTransferSectionConstButtons", "星座动作"],
+  warpPlan: ["configTransferSectionWarpPlan", "曲率计划"]
+});
+
+/** 节名 → 可读标签（未知节原样输出，不造假文案）。 */
+function transferSectionLabelOf(t, key) {
+  const copy = TRANSFER_SECTION_LABELS[key];
+  return copy ? tr(t, "cosmos.settings." + copy[0], copy[1]) : String(key ?? "");
+}
+
+/**
+ * 错误对象 → 行内文案：词典主体 + 可定位信息（悬空条名 / 未知节名 / 校验诊断原文）。
+ * `drift` / `conflict` 等不再追加英文诊断（文案已完整说明用户要做什么）。
+ */
+function transferErrorTextOf(t, error) {
+  const code = typeof error?.code === "string" ? error.code : "";
+  const copy = TRANSFER_ERROR_COPY[code] ?? TRANSFER_ERROR_COPY["write-failed"];
+  const text = tr(t, "cosmos.settings." + copy[0], copy[1]);
+  if (code === "dangling-warp-plan") {
+    const bar = typeof error?.bar === "string" && error.bar ? error.bar : "";
+    return text + (bar ? "：" + bar : "");
+  }
+  if (code === "unknown-section") {
+    const section = typeof error?.section === "string" && error.section ? error.section : "";
+    return text + (section ? "：" + section : "");
+  }
+  if ((code === "invalid-section" || code === "write-failed") && typeof error?.detail === "string" && error.detail) {
+    return text + "（" + error.detail + "）";
+  }
+  return text;
+}
+
+/** 回退明细行的可读形态：节标签 · 条目名 · provider/model[/effort]。 */
+function transferFallbackRowOf(t, entry) {
+  if (entry === null || typeof entry !== "object") return "";
+  const list = transferSectionLabelOf(t, entry.list);
+  const name = typeof entry.name === "string" && entry.name ? entry.name : "";
+  const binding = [entry.provider, entry.model].filter((part) => typeof part === "string" && part).join("/");
+  const effort = typeof entry.reasoningEffort === "string" && entry.reasoningEffort ? entry.reasoningEffort : "";
+  return [list, name, binding, effort].filter((part) => typeof part === "string" && part).join(" · ");
+}
+
+/** 预览条数文案（模板插值；词典键与基线同源）。 */
+function transferCountsTextOf(t, counts, key, fallback) {
+  return interpolateTemplate(tr(t, "cosmos.settings." + key, fallback), {
+    buttons: counts?.buttons ?? 0,
+    constButtons: counts?.constellationButtons ?? 0,
+    bars: counts?.bars ?? 0,
+    modelFallbacks: counts?.modelFallbacks ?? 0,
+    levelFallbacks: counts?.levelFallbacks ?? 0
+  });
+}
+
+/**
+ * 「通用」页签·配置快照区（spec「设置页配置快照入口」「导入确认预览与结果报告」）：
+ *  - 导出：face.exportSnapshot()（严格自检 + 组装）→ Blob 下载
+ *    `dsh-v-cosmos-config-<yyyymmdd>.json`；自检失败（漂移值 / 悬空引用）不产出文件；
+ *  - 导入：文件选择 → face.prepareImport()（形状门 + 归一化 + 模型裁决）→ **预览**
+ *    （三节条数 / 模型与等级回退明细 / 将被清空的节 / 目录不可达提示）→ 行内
+ *    「确认导入 / 取消」；确认才一次 CAS 整份替换，409 保留预览与文件可重试；
+ *  - 通道不可写 / 不可达 → 降级占位（不渲染可点却永不生效的控件，与既有页签纪律一致）；
+ *    通道可写但不提供多节原子写入（宿主 fallback）→ 仅导出可用并如实说明。
+ * @param {{t: Function, transfer?: object|null}} props
+ */
+export function CosmosConfigTransferSection(props) {
+  const t = props.t;
+  const face = props.transfer ?? null;
+  const state = useSyncExternalStore(face ? face.subscribe : noopSubscribe, face ? face.getSnapshot : noopSnapshot);
+  const fileRef = useRef(null);
+  if (face === null) {
+    return (
+      <div data-plugin-anchor="dsh-v-cosmos:settings-general-transfer">
+        <div className="cs-hint" data-state="face-missing">
+          {tr(t, "cosmos.settings.configTransferFaceMissing", "配置快照暂不可用：插件页面未就绪（刷新页面后重试）。")}
+        </div>
+      </div>
+    );
+  }
+  const loading = state?.loading === true;
+  const writable = state?.writable === true;
+  const preview = state?.preview ?? null;
+  const report = preview?.report ?? null;
+  const error = state?.error ?? null;
+  const result = state?.lastResult ?? null;
+  const exported = state?.lastExport ?? null;
+  const modelFallbacks = Array.isArray(report?.modelFallbacks) ? report.modelFallbacks : [];
+  const levelFallbacks = Array.isArray(report?.levelFallbacks) ? report.levelFallbacks : [];
+  const cleared = Array.isArray(preview?.cleared) ? preview.cleared : [];
+
+  const pickFile = () => {
+    try {
+      fileRef.current?.click?.();
+    } catch (failure) {
+      console.error("[dsh-v-cosmos] config snapshot file picker failed:", failure);
+    }
+  };
+  const onFile = (event) => {
+    const input = event?.target ?? null;
+    const file = input?.files?.[0];
+    if (input !== null) input.value = "";
+    if (!file || typeof file.text !== "function") return;
+    file.text().then((text) => face.prepareImport(text)).catch(() => {
+      /* 读取失败（非文本 / IO）：按坏快照口径走形状门，错误行由 face 发布。 */
+      void face.prepareImport("");
+    });
+  };
+  const onExport = () => {
+    const outcome = face.exportSnapshot?.();
+    if (!outcome || outcome.ok !== true) return;
+    if (typeof document === "undefined" || typeof URL === "undefined" || typeof Blob === "undefined") return;
+    try {
+      const blob = new Blob([outcome.text], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = outcome.filename;
+      anchor.rel = "noopener";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          /* 卸载期 URL 已不可用 → 忽略 */
+        }
+      }, 0);
+    } catch (failure) {
+      console.error("[dsh-v-cosmos] config snapshot download failed:", failure);
+    }
+  };
+
+  return (
+    <fieldset
+      className="cs-transfer"
+      data-plugin-anchor="dsh-v-cosmos:settings-general-transfer"
+      data-unavailable={!writable && !loading ? "true" : undefined}
+      disabled={loading}
+    >
+      <legend className="cs-transferLegend">{tr(t, "cosmos.settings.configTransferLegend", "配置快照")}</legend>
+      <div className="cs-hint">
+        {tr(t, "cosmos.settings.configTransferHint", "导出本机共享配置的动作按钮 / 星座动作 / 曲率计划三节，可在另一台机器导入（整份替换；路径配置不参与）；导入前先预览确认。")}
+      </div>
+      {loading ? (
+        <div className="cs-loading">{tr(t, "cosmos.settings.configTransferLoading", "正在读取配置…")}</div>
+      ) : null}
+      {!writable && !loading ? (
+        <div className="cs-error" role="status" data-transfer-unavailable="true">
+          {tr(t, "cosmos.settings.configTransferNotWritable", "配置快照在此连接不可用（配置通道只读或未升级）：页面其余设置不受影响。")}
+        </div>
+      ) : null}
+      {writable && !loading ? (
+        <div className="cs-transferActions">
+          <button className="cs-btn" type="button" data-action="export" disabled={state?.canExport !== true} onClick={onExport}>
+            {tr(t, "cosmos.settings.configTransferExport", "导出配置快照")}
+          </button>
+          <input
+            ref={fileRef}
+            className="cs-transferFile"
+            type="file"
+            accept=".json,application/json"
+            hidden
+            data-role="transfer-file"
+            onChange={onFile}
+          />
+          <button className="cs-btn" type="button" data-action="import" disabled={state?.canImport !== true} onClick={pickFile}>
+            {tr(t, "cosmos.settings.configTransferImport", "选择快照文件…")}
+          </button>
+        </div>
+      ) : null}
+      {writable && !loading && state?.supportsSections === false ? (
+        <div className="cs-pathsWarn" role="status" data-transfer-no-sections="true">
+          {tr(t, "cosmos.settings.configTransferNoSections", "此连接不支持整份替换导入（配置通道未提供多节原子写入）：仍可导出。")}
+        </div>
+      ) : null}
+      {error !== null ? (
+        <div className="cs-error" role="alert" data-transfer-error={typeof error?.code === "string" ? error.code : "unknown"}>
+          {transferErrorTextOf(t, error)}
+        </div>
+      ) : null}
+      {preview !== null ? (
+        <div
+          className="cs-transferPreview"
+          role="group"
+          aria-label={tr(t, "cosmos.settings.configTransferPreviewTitle", "导入预览（确认后整份替换）")}
+        >
+          <div className="cs-transferTitle">{tr(t, "cosmos.settings.configTransferPreviewTitle", "导入预览（确认后整份替换）")}</div>
+          <div className="cs-transferLine" data-transfer-counts="true">
+            {transferCountsTextOf(
+              t,
+              preview.counts,
+              "configTransferPreviewCounts",
+              "将写入：按钮 {buttons} 条 / 星座动作 {constButtons} 条 / 曲率计划 {bars} 条"
+            )}
+          </div>
+          {cleared.length > 0 ? (
+            <div className="cs-transferLine" data-transfer-cleared="true">
+              {tr(t, "cosmos.settings.configTransferPreviewCleared", "将清空（快照未包含）") + "：" + cleared.map((key) => transferSectionLabelOf(t, key)).join("、")}
+            </div>
+          ) : null}
+          {report?.degraded === true ? (
+            <div className="cs-pathsWarn" role="status" data-transfer-degraded="true">
+              {tr(t, "cosmos.settings.configTransferPreviewDegraded", "模型目录不可用，绑定未裁决：将按快照原样导入")}
+            </div>
+          ) : null}
+          {modelFallbacks.length > 0 ? (
+            <div className="cs-transferFallbacks" data-transfer-fallbacks="model">
+              <div className="cs-transferLine">
+                {transferCountsTextOf(
+                  t,
+                  { modelFallbacks: modelFallbacks.length },
+                  "configTransferPreviewModelFallbacks",
+                  "模型绑定回退（改为跟随会话）：{modelFallbacks}"
+                )}
+              </div>
+              <ul className="cs-transferList">
+                {modelFallbacks.map((entry, index) => (
+                  <li key={"model:" + index + ":" + String(entry?.name ?? "")}>{transferFallbackRowOf(t, entry)}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {levelFallbacks.length > 0 ? (
+            <div className="cs-transferFallbacks" data-transfer-fallbacks="level">
+              <div className="cs-transferLine">
+                {transferCountsTextOf(
+                  t,
+                  { levelFallbacks: levelFallbacks.length },
+                  "configTransferPreviewLevelFallbacks",
+                  "推理等级回退（保留模型）：{levelFallbacks}"
+                )}
+              </div>
+              <ul className="cs-transferList">
+                {levelFallbacks.map((entry, index) => (
+                  <li key={"level:" + index + ":" + String(entry?.name ?? "")}>{transferFallbackRowOf(t, entry)}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <div className="cs-actions">
+            <button className="cs-btn" type="button" data-action="cancel" disabled={state?.busy === true} onClick={() => face.cancelImport()}>
+              {tr(t, "cosmos.settings.configTransferCancel", "取消")}
+            </button>
+            <button
+              className="cs-btn cs-btnPrimary"
+              type="button"
+              data-action="confirm"
+              disabled={state?.busy === true || state?.canImport !== true}
+              onClick={() => {
+                try {
+                  void face.confirmImport();
+                } catch (failure) {
+                  console.error("[dsh-v-cosmos] config snapshot import failed:", failure);
+                }
+              }}
+            >
+              {state?.busy === true
+                ? tr(t, "cosmos.settings.configTransferImporting", "写入中…")
+                : tr(t, "cosmos.settings.configTransferConfirm", "确认导入")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {result !== null ? (
+        <div className="cs-transferLine" role="status" data-transfer-result="true">
+          {transferCountsTextOf(
+            t,
+            {
+              buttons: result.counts?.buttons ?? 0,
+              constButtons: result.counts?.constellationButtons ?? 0,
+              bars: result.counts?.bars ?? 0,
+              modelFallbacks: Array.isArray(result.report?.modelFallbacks) ? result.report.modelFallbacks.length : 0,
+              levelFallbacks: Array.isArray(result.report?.levelFallbacks) ? result.report.levelFallbacks.length : 0
+            },
+            "configTransferImported",
+            "已导入：按钮 {buttons} 条 / 星座动作 {constButtons} 条 / 曲率计划 {bars} 条；模型绑定回退 {modelFallbacks} 个，推理等级回退 {levelFallbacks} 个"
+          )}
+        </div>
+      ) : null}
+      {exported !== null && typeof exported.filename === "string" && exported.filename ? (
+        <div className="cs-transferLine" data-transfer-exported="true">
+          {tr(t, "cosmos.settings.configTransferExported", "已导出配置快照") + "：" + exported.filename}
+        </div>
+      ) : null}
+    </fieldset>
+  );
+}
+
 /**
  * 「通用」标签页（add-cosmos-rightbar-dock / spec「设置 v10 与历史值迁移」；
  * step2-cosmos-openspec-path-setting 3.1 追加「路径」区；
@@ -532,7 +860,9 @@ export function CosmosPathsSection(props) {
  *    line-alpha 3.3/D4）。仓库首个 range 控件——行式样式类 `cs-range*`（cs-sizeRow 同族）。
  *  - 两档在 web 与桌面形态同效，无任何形态禁用或降级说明（独立窗口的协议判据随能力退役）。
  *  - face 缺失（旧宿主未注入）→ 降级占位（不渲染可点却永不生效的控件，与其它页签同纪律）。
- * @param {{t: Function, launch?: object, paths?: object|null, templateNames?: object|null, patLineDim?: object|null, worksFace?: object|null}} props
+ *  - add-cosmos-config-import-export 2.1：路径区之后追加「配置快照」区
+ *    （CosmosConfigTransferSection，独立 face `transfer`：导出下载 / 导入预览确认）。
+ * @param {{t: Function, launch?: object, paths?: object|null, templateNames?: object|null, patLineDim?: object|null, worksFace?: object|null, transfer?: object|null}} props
  */
 export function CosmosGeneralPanel(props) {
   const t = props.t;
@@ -733,6 +1063,9 @@ export function CosmosGeneralPanel(props) {
       {/* 路径区（step2-cosmos-openspec-path-setting 3.1）：独立 face，端点不可达时
           仅本区禁用降级，MUST NOT 牵连 launch 单选（launchMode 走 localStorage 面）。 */}
       <CosmosPathsSection t={t} paths={props.paths ?? null} />
+      {/* 配置快照区（add-cosmos-config-import-export 2.1–2.4）：导出 / 导入入口 + 预览
+          确认；独立 face（transfer），通道不可写时本区降级占位。 */}
+      <CosmosConfigTransferSection t={t} transfer={props.transfer ?? null} />
     </div>
   );
 }
@@ -788,6 +1121,10 @@ export function CosmosActionsPanel(props) {
   const catalog = catalogState === null ? null : catalogState.catalog;
   const catalogReady = catalog !== null && typeof catalog === "object" && catalog.status === "ready";
   const catalogDegraded = models === null || catalog === null || !catalogReady;
+  /* 降级注记（fix-cosmos-models-remote-catalog 1.2）：桥内归一化的 provider 失败明细，
+     仅拼进降级提示；MUST NOT 参与候选构建。 */
+  const catalogNote = catalog !== null && typeof catalog === "object" && !catalogReady
+    && typeof catalog.note === "string" ? catalog.note : "";
   const { byKey: catalogByKey } = catalogOptions(catalogReady ? catalog.groups : []);
 
   const draftListName = variant === "constellation" ? "constellations" : "proposals";
@@ -1060,7 +1397,12 @@ export function CosmosActionsPanel(props) {
           <div className="cs-meta">{errorText("constPreflightInstant", "改动立即生效并保存（不随按钮草稿暂存/放弃）")}</div>
         </div>
       ) : null}
-      {catalogDegraded ? <div className="cs-modelHint">{errorText("modelCatalogFallback", "模型目录不可用：仅可选择「跟随会话（默认）」；绑定模型的按钮执行时跳过切换。")}</div> : null}
+      {catalogDegraded ? (
+        <div className="cs-modelHint">
+          {errorText("modelCatalogFallback", "模型目录不可用：仅可选择「跟随会话（默认）」；绑定模型的按钮执行时跳过切换。")}
+          {catalogNote !== "" ? " " + catalogNote : ""}
+        </div>
+      ) : null}
       {rowError ? <div className="cs-error">{rowError}</div> : null}
       {/* 跨域唯一性（add-cosmos-shortcuts 7.2/D9）：冲突时面板级定位提示 + 保存拒绝；
           行内同时按冲突双方高亮（`shortcutField` 的 data-shortcut-conflict + 文案）。 */}

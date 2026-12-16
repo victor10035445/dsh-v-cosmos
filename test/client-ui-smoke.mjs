@@ -1437,6 +1437,77 @@ function constFloatBody(source) {
   }
 }
 
+/* ── 11e. 源码锚点：模型目录出处迁移（fix-cosmos-models-remote-catalog 1.1–1.4）──
+   行为面（pickCatalogSource 三分支）在 test/settings-panel-smoke.mjs 直测；React/宿主
+   作用域在 Node 侧不可挂载，桥的探测时机 / 调用点分流 / 刷新键 / failures 边界走源码锚点。 */
+{
+  const bridgeStart = clientSource.indexOf("function createModelBridge(scope) {");
+  const bridgeEnd = clientSource.indexOf("/** 需要的服务：slots", bridgeStart);
+  assert.ok(bridgeStart > 0 && bridgeEnd > bridgeStart, "createModelBridge 切片可定位");
+  const bridgeBody = clientSource.slice(bridgeStart, bridgeEnd);
+  const loadStart = bridgeBody.indexOf("const load = () => {");
+  const loadEnd = bridgeBody.indexOf("const refresh = () => {", loadStart);
+  assert.ok(loadStart > 0 && loadEnd > loadStart, "load 切片可定位");
+  const loadBody = bridgeBody.slice(loadStart, loadEnd);
+
+  /* 探测函数化 + 每次 load 求值（不在桥创建时一次性捕获）。 */
+  assert.ok(clientSource.includes("pickCatalogSource"), "模型目录出处探测引入 pickCatalogSource（model-catalog.mjs）");
+  assert.ok(loadBody.includes("const source = pickCatalogSource(scope);"), "探测于每次 load() 求值（函数化、非创建期常量）");
+  assert.ok(!bridgeBody.includes("supportsCatalog"), "创建期一次性探测常量已移除");
+  assert.ok(loadBody.includes('if (source.kind === "none") {'), "双缺 → 维持 status error 降级");
+  assert.ok(loadBody.includes('store.set({ status: "error", groups: [], note: "" });'), "双缺降级载荷形状（空候选 + 空注记）");
+
+  /* 调用点分流：新出处 remote.models.catalog() 优先，旧出处 session.modelCatalog() 回落。 */
+  const requestStart = bridgeBody.indexOf("const requestCatalog = (kind) => {");
+  const requestEnd = bridgeBody.indexOf("const load = () => {", requestStart);
+  assert.ok(requestStart > 0 && requestEnd > requestStart, "requestCatalog 切片可定位");
+  const requestBody = bridgeBody.slice(requestStart, requestEnd);
+  assert.ok(requestBody.includes('if (kind === "models") {'), "新出处分支按探测结果分流");
+  const modelsCallAt = requestBody.indexOf("return models.catalog();");
+  const legacyCallAt = requestBody.indexOf("return session.modelCatalog();");
+  assert.ok(modelsCallAt > 0, "新出处调用 remote.models.catalog()（经作用域视图）");
+  assert.ok(legacyCallAt > modelsCallAt, "旧出处回落 session.modelCatalog()（位于新出处分支之后）");
+  assert.ok(clientSource.includes('import { catalogOptions, describeButtonModel, highestEffort, pickCatalogSource } from "./model-catalog.mjs";'), "client 从纯逻辑模块引入探测函数");
+
+  /* 刷新键：三旧键保留 + llm/models-updated 增订 + connection/reset 重置。 */
+  const eventsAt = bridgeBody.indexOf("for (const event of [");
+  const eventsEnd = bridgeBody.indexOf("]) {", eventsAt);
+  assert.ok(eventsAt > 0 && eventsEnd > eventsAt, "remote.$on 键清单切片可定位");
+  const eventsSlice = bridgeBody.slice(eventsAt, eventsEnd);
+  for (const event of ["llm/adapters-updated", "llm/models-updated", "settings/document-updated", "credentials/reference-updated"]) {
+    assert.ok(eventsSlice.includes('"' + event + '"'), "刷新键清单包含：" + event);
+  }
+  assert.ok(bridgeBody.includes('scope.on("connection/reset", reset)'), "connection/reset 重置订阅保留");
+
+  /* failures 语义边界：仅归一化为降级注记（note），不参与候选构建、不触发改写。 */
+  const noteStart = clientSource.indexOf("function catalogFailureNoteOf(...sources) {");
+  const noteEnd = clientSource.indexOf("function createModelBridge(scope) {", noteStart);
+  assert.ok(noteStart > 0 && noteEnd > noteStart, "失败明细归一化函数切片可定位");
+  const noteBody = clientSource.slice(noteStart, noteEnd);
+  assert.ok(noteBody.includes("Array.isArray(value.failures)"), "从成功载荷的 value.failures 取明细");
+  assert.ok(noteBody.includes("个 provider 目录读取失败"), "归一化为可读注记（N 个 provider 目录读取失败）");
+  assert.ok(!noteBody.includes("catalogOptions") && !noteBody.includes("groups"), "明细不参与候选构建（不读 groups / 不调 catalogOptions）");
+  assert.ok(!/catalogOptions\([^)]*failures/.test(clientSource), "目录候选项展开不消费 failures");
+  assert.ok(loadBody.includes("store.set({ status: \"error\", groups: [], note: catalogFailureNoteOf(response) });"), "失败信封 → 注记入 store（候选仍为空）");
+  assert.ok(loadBody.includes("store.set({ status: \"ready\", groups: value && Array.isArray(value.groups) ? value.groups : [], note: \"\" });"), "成功载荷仅以 value.groups 建候选，failures 不呈现");
+  assert.ok(loadBody.includes("note: catalogFailureNoteOf(error)"), "抛错降级同样只落注记");
+
+  /* 作用域视图：remote.models 经 scope.get 安全现取（旧宿主缺席不阻断 / 晚挂载可拾取）。 */
+  const viewStart = clientSource.indexOf("function modelBridgeScopeOf(scope) {");
+  const viewEnd = clientSource.indexOf("function catalogFailureNoteOf(...sources) {", viewStart);
+  assert.ok(viewStart > 0 && viewEnd > viewStart, "桥作用域视图可定位");
+  const viewBody = clientSource.slice(viewStart, viewEnd);
+  assert.ok(viewBody.includes('scope.get(name, true)'), "经 scope.get 无注入要求解析 namespace");
+  assert.ok(viewBody.includes('namespaceOf("remote.models")'), "remote.models 每次属性读取现取当前服务");
+  assert.ok(clientSource.includes("createModelBridge(modelBridgeScopeOf(scope))"), "bridge 装配走作用域视图");
+
+  /* 消费方降级提示仅拼接桥注记（设置页 + 浮窗）。 */
+  assert.ok(settingsSource.includes('const catalogNote = catalog !== null && typeof catalog === "object" && !catalogReady'), "设置页降级注记读取桥快照 note");
+  assert.ok(settingsSource.includes('{catalogNote !== "" ? " " + catalogNote : ""}'), "设置页降级提示仅拼接注记");
+  assert.ok(clientSource.includes('const catalogNote = catalog !== null && typeof catalog === "object" && catalog.status !== "ready"'), "浮窗降级注记读取桥快照 note");
+  assert.ok(clientSource.includes('{catalogNote !== "" ? " · " + catalogNote : ""}'), "浮窗降级提示仅拼接注记");
+}
+
 /* ── 11b. 源码锚点：恒新建会话通道与降级文案（fix-cosmos-action-draft-block 1.x/3.1/4.3） ── */
 {
   assert.ok(
@@ -1636,11 +1707,12 @@ function goldLiteralsOutsideVarFallback(source) {
   /* role="status" 计数 = 三处「未生效」提示条 + 两处跨域冲突提示（快捷键页签 + 两动作页签共用
      一处渲染：动作面板一份、快捷键面板两份——冲突块与未生效块各一）。 */
   assert.ok((settingsSource.match(/role="status"/g) ?? []).length >= 3, "提示条以 status 语义播报");
-  /* add-cosmos-rightbar-dock + step2-cosmos-openspec-path-setting 3.1：face 缺失
-     占位/早退分支持同款纪律——四页签 + 「通用」页签路径区共 5 处；`notApplied` 仍为三处
+  /* add-cosmos-rightbar-dock + step2-cosmos-openspec-path-setting 3.1 +
+     add-cosmos-config-import-export 2.1：face 缺失占位/早退分支持同款纪律——四页签 +
+     「通用」页签路径区 + 配置快照区共 6 处；`notApplied` 仍为三处
      （通用页签无引擎写入依赖，不进 health 通道）。 */
-  assert.equal((settingsSource.match(/data-state="face-missing"/g) ?? []).length, 5, "face 缺失占位稳定钩子（四页签 + 路径区）");
-  assert.equal((settingsSource.match(/if \(face === null\) \{/g) ?? []).length, 5, "face 缺失早退占位（不渲染永不生效的控件）");
+  assert.equal((settingsSource.match(/data-state="face-missing"/g) ?? []).length, 6, "face 缺失占位稳定钩子（四页签 + 路径区 + 配置快照区）");
+  assert.equal((settingsSource.match(/if \(face === null\) \{/g) ?? []).length, 6, "face 缺失早退占位（不渲染永不生效的控件）");
   assert.ok(settingsSource.includes('tr(t, "cosmos.settings.skinUnavailable"'), "皮肤占位文案键");
   assert.ok(settingsSource.includes('tr(t, "cosmos.settings.navUnavailable"'), "导航占位文案键");
   assert.ok(settingsSource.includes('errorText("shortcutsUnavailable"'), "快捷键占位文案键");
@@ -2914,8 +2986,8 @@ function goldLiteralsOutsideVarFallback(source) {
   assert.ok(namesFaceBody.includes("set:"), "face.set");
   assert.ok(namesFaceBody.includes("controller.saveTemplateNames"), "整页存活 → 控制器写入（热更通道）");
   assert.ok(namesFaceBody.includes("saveCosmosSettings({ templateNames: enabled === true })"), "整页未开 → 仍即时持久化（下次开页读回）");
-  assert.ok(clientSource.includes("inject: () => ({ launch: launchFace, paths: pathsSettings, templateNames: templateNamesFace, patLineDim: patLineDimFace, worksFace: worksFaceSettings })"),
-    "「通用」页签注入 templateNames / patLineDim / worksFace face");
+  assert.ok(clientSource.includes("inject: () => ({ launch: launchFace, paths: pathsSettings, templateNames: templateNamesFace, patLineDim: patLineDimFace, worksFace: worksFaceSettings, transfer: transferFace })"),
+    "「通用」页签注入 templateNames / patLineDim / worksFace / transfer face");
   assert.ok(clientSource.includes("cosmosTemplateNamesStore.set({ templateNames: next.templateNames });"),
     "storage 跨窗桥同步 templateNames 镜像");
   assert.ok(clientSource.includes("controllerRef.current?.getEngine?.()?.setTuning?.({ templateNames: next.templateNames === true });"),
@@ -2982,8 +3054,8 @@ function goldLiteralsOutsideVarFallback(source) {
   assert.ok(lineFaceBody.includes("set:"), "face.set");
   assert.ok(lineFaceBody.includes("controller.savePatLineDim"), "整页存活 → 控制器写入（热更通道）");
   assert.ok(lineFaceBody.includes("saveCosmosSettings({ patLineDim: value })"), "整页未开 → 仍即时持久化（下次开页读回）");
-  assert.ok(clientSource.includes("templateNames: templateNamesFace, patLineDim: patLineDimFace, worksFace: worksFaceSettings }"),
-    "「通用」页签注入 patLineDim / worksFace face");
+  assert.ok(clientSource.includes("templateNames: templateNamesFace, patLineDim: patLineDimFace, worksFace: worksFaceSettings, transfer: transferFace }"),
+    "「通用」页签注入 patLineDim / worksFace / transfer face");
   assert.ok(clientSource.includes("cosmosPatLineDimStore.set({ patLineDim: next.patLineDim });"),
     "storage 跨窗桥同步 patLineDim 镜像");
   assert.ok(clientSource.includes("setTuning?.({ patLineDim: next.patLineDim / 100 })"),

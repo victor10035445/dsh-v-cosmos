@@ -9,7 +9,7 @@
  *    纯逻辑模块（scan.mjs / associations.mjs / sweep.mjs）保留 .mjs 扩展名复制（lib/index.js
  *    的相对 import 说明符 ./<name>.mjs 与文件名一致，node --check 可直接校验）。
  */
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import * as esbuild from "esbuild";
 
 const PLUGIN_ID = "dsh-v-cosmos";
@@ -82,8 +82,44 @@ console.log(`client bundle: ${kb(result.metafile.outputs["lib/client.js"].bytes)
 /* 宿主半区：纯 ESM 源码直出。入口复制为 lib/index.js（package main 不变），
    纯逻辑模块保留 .mjs 扩展名复制（相对 import 说明符与文件名一致）。 */
 copyFileSync(new URL("./src/index.mjs", import.meta.url), new URL("./lib/index.js", import.meta.url));
-const HOST_MODULE_FILES = ["scan.mjs", "associations.mjs", "birthline.mjs", "dep-resolve.mjs", "dep-gate.mjs", "sweep.mjs", "shortcuts.mjs", "buttons.mjs", "const-buttons.mjs", "paths.mjs", "configstore.mjs", "skill-provider.mjs", "message.mjs", "queue-store.mjs", "queue-scheduler.mjs", "session-executor.mjs", "team-intent.mjs", "warp-plan.mjs", "warp-store.mjs", "warp-scheduler.mjs", "works-store.mjs"];
+const HOST_MODULE_FILES = ["scan.mjs", "associations.mjs", "birthline.mjs", "dep-resolve.mjs", "dep-gate.mjs", "sweep.mjs", "shortcuts.mjs", "buttons.mjs", "const-buttons.mjs", "paths.mjs", "configstore.mjs", "skill-provider.mjs", "message.mjs", "queue-store.mjs", "queue-scheduler.mjs", "session-executor.mjs", "team-intent.mjs", "warp-plan.mjs", "warp-store.mjs", "warp-scheduler.mjs", "works-store.mjs", "web-auth.mjs"];
 for (const file of HOST_MODULE_FILES) {
   copyFileSync(new URL("./src/" + file, import.meta.url), new URL("./lib/" + file, import.meta.url));
 }
 console.log("host half: lib/index.js + " + HOST_MODULE_FILES.join(", ") + "（自 src/ 复制）");
+
+/* ── 产物卫生断言（harden-cosmos-dsh-compat-contract 3.2 / design D3）：
+   lib ↔ src ↔ files 清单三方一致性——孤儿产物 / 缺 listed 即 fail，
+   杜绝陈旧构建残留复发（lib/presence.mjs 教训）。 */
+const packageManifest = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+const listedFiles = new Set(Array.isArray(packageManifest.files) ? packageManifest.files : []);
+const expectedHostModules = new Set(HOST_MODULE_FILES);
+const libMjsFiles = readdirSync(new URL("./lib", import.meta.url)).filter((name) => name.endsWith(".mjs"));
+for (const file of libMjsFiles) {
+  if (!expectedHostModules.has(file)) {
+    throw new Error(`build: lib/${file} 为孤儿产物（不在 HOST_MODULE_FILES / src 无对应源）`);
+  }
+  if (!existsSync(new URL("./src/" + file, import.meta.url))) {
+    throw new Error(`build: lib/${file} 缺少对应源 src/${file}`);
+  }
+  if (!listedFiles.has("lib/" + file)) {
+    throw new Error(`build: lib/${file} 未列入 package.json files 清单`);
+  }
+}
+for (const file of HOST_MODULE_FILES) {
+  if (!libMjsFiles.includes(file)) {
+    throw new Error(`build: HOST_MODULE_FILES 的 ${file} 未产出到 lib/`);
+  }
+}
+for (const product of ["lib/index.js", "lib/client.js", "lib/client.js.map"]) {
+  if (!listedFiles.has(product)) {
+    throw new Error(`build: ${product} 未列入 package.json files 清单`);
+  }
+}
+for (const listed of listedFiles) {
+  if (!listed.startsWith("lib/")) continue;
+  if (!existsSync(new URL("./" + listed, import.meta.url))) {
+    throw new Error(`build: package.json files 清单中的 ${listed} 不在产物目录`);
+  }
+}
+console.log("build: lib ↔ src ↔ files 清单一致性断言通过");

@@ -181,6 +181,40 @@ dsh web
 零侵入：端点零配置、零持久化，不写任何文件、不触碰 `openspec/` 工件——渲染只作用于
 响应文本（与 provider 注入面同等暴露面；响应不含配置值本身）。
 
+## DSH 升级适配
+
+宿主升级（如 0.3.0-rc.2）可能静默破坏插件调用面。本插件以 `package.json` 的
+`engines.dsh` 声明已验证兼容范围（**运行版本精确拷贝，含 prerelease 后缀**，
+如 `^0.3.0-rc.2`）；不兼容版本在加载期被宿主以 `incompatible-version` 拒载
+（fail-closed，拒绝优于静默带伤）。
+
+### 已知断裂面（0.3.0-rc.2 实测）
+
+- **路由准入（自有 API 401）**：DSH 0.3.0-rc.2 起 `WebRoute.auth` 缺省
+  `required`——未声明 `auth` 的注册整面 401，外部本地调用方（技能链路的
+  `bind-session` / `rename-session`、裸 loopback HTTP 客户端）全灭。
+  修复（`fix-cosmos-webroute-auth`）：路由注册显式声明按请求求值的准入选择器
+  （`src/web-auth.mjs`：loopback authority → `anonymous`，其余 → `required`；
+  Host/Origin 围栏语义不变）。
+- **models Remote（模型目录失效）**：DSH 0.2.3-alpha.3 起模型目录迁至
+  `remote.models.catalog()`（`remote.session.modelCatalog()` 已移除）——旧探测
+  落空 → 桥降级 → 浮窗模型选择器与设置页下拉全呈「模型目录不可用」。
+  修复（`fix-cosmos-models-remote-catalog`）：`createModelBridge` 优先探新出处
+  `remote.models.catalog`、旧出处回落（`pickCatalogSource`）。
+
+### 升级重验流程（操作底稿）
+
+1. **跑兼容探针**：先核对运行版本与 `engines.dsh` 覆盖关系，再对运行实例执行
+   `node scripts/compat-probe.mjs --base http://127.0.0.1:<port>`（或设
+   `DSH_WEB_URL`）——宿主段三断言（scene 非 401 且 `{ok:true}`、queue 200、
+   config 200，均 `/api/dsh-v-cosmos/` 前缀自有路由）必须全过、退出码 0。
+2. **人工核对客户端面**：按探针末尾打印的人工核查清单逐项确认（浮窗模型选择器
+   候选非空；设置页「快捷动作」「星座动作」模型/级别下拉非空且级别缺省最高）。
+3. **必刷 `engines.dsh`**：适配与重验完成后，把 `package.json` 的 `engines.dsh`
+   刷新为当前运行版本的精确拷贝（含 prerelease 后缀），再 `npm run build`。
+4. 声明值滞后时新版被明确拒载（`incompatible-version`，携带 `runtimeVersion`
+   与未满足要求）——按上列流程重验后刷新即可；不提供配置开关（契约单点）。
+
 ## 开发
 
 ```bash

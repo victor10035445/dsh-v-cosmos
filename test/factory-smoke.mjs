@@ -312,6 +312,16 @@ assert.equal(typeof exportsShape.createHostSessionFollow, "function", "跟随器
   assert.equal(generalInjected.patLineDim.set("hacker").patLineDim, 50, "非数值写侧回落缺省 50");
   assert.ok(exportsShape.cosmosPatLineDimStore && typeof exportsShape.cosmosPatLineDimStore.subscribe === "function",
     "patLineDim 受控镜像导出（设置页受控读面）");
+  /* 「通用」页签·配置快照区 face（add-cosmos-config-import-export 2.x/3.1）：两段式导入面 +
+     导出组装；stub ctx 无可用配置通道 → 入口按能力如实降级（不渲染可点却永不生效的路径）。 */
+  assert.equal(typeof generalInjected.transfer?.getSnapshot, "function", "通用标签页注入 transfer face.getSnapshot");
+  assert.equal(typeof generalInjected.transfer?.subscribe, "function", "通用标签页注入 transfer face.subscribe");
+  assert.equal(typeof generalInjected.transfer?.exportSnapshot, "function", "transfer face.exportSnapshot（导出组装）");
+  assert.equal(typeof generalInjected.transfer?.prepareImport, "function", "transfer face.prepareImport（形状门 + 预览）");
+  assert.equal(typeof generalInjected.transfer?.confirmImport, "function", "transfer face.confirmImport（确认后一次 CAS 写入）");
+  assert.equal(typeof generalInjected.transfer?.cancelImport, "function", "transfer face.cancelImport（取消零写入）");
+  assert.equal(generalInjected.transfer.getSnapshot().canExport, false, "stub ctx 无可用通道 → 导出入口禁用");
+  assert.equal(generalInjected.transfer.getSnapshot().canImport, false, "stub ctx 未就绪 → 导入入口禁用");
   /* dock 分流纯逻辑与 store 导出（add-cosmos-rightbar-dock） */
   for (const name of ["dockEntryPlanOf", "findDockTabOf", "dockPresenceOf", "pageCloseActionOf", "dockFallbackNoticeKeyOf"]) {
     assert.equal(typeof exportsShape[name], "function", "dock 纯逻辑导出：" + name);
@@ -622,6 +632,131 @@ assert.equal(typeof exportsShape.createHostSessionFollow, "function", "跟随器
   preflightFace.set("float"); // 恢复默认，避免污染后续断言
 
   for (const cleanup of cleanups) cleanup();
+}
+
+/* ── 模型目录桥（fix-cosmos-models-remote-catalog 1.1–1.3 / 3.1）：桩直测出处分流 /
+   刷新键 / failures 注记边界（bundle 导出的 createModelBridge 在 Node 可直跑） ── */
+{
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const groups = [
+    {
+      id: "deepseek",
+      name: "DeepSeek",
+      models: [{ id: "chat", name: "Chat", reasoning: { efforts: [{ id: "low" }, { id: "max" }] } }]
+    }
+  ];
+
+  /* 新出处命中：remote.models.catalog() 优先，旧出处零调用；四刷新键注册；成功载荷 failures 不呈现。 */
+  {
+    const calls = { models: 0, legacy: 0 };
+    const events = [];
+    const handlers = new Map();
+    const bridge = exportsShape.createModelBridge({
+      remote: {
+        models: {
+          async catalog() {
+            calls.models += 1;
+            return { ok: true, value: { groups, failures: [{ id: "p", name: "P", message: "boom" }] } };
+          }
+        },
+        session: {
+          async modelCatalog() {
+            calls.legacy += 1;
+            return { ok: true, value: { groups: [] } };
+          },
+          async selectModel() {
+            return { ok: true };
+          }
+        },
+        $on(event, listener) {
+          events.push(event);
+          handlers.set(event, listener);
+          return () => {};
+        }
+      }
+    });
+    await tick();
+    assert.equal(calls.models, 1, "新出处命中：调用 remote.models.catalog()");
+    assert.equal(calls.legacy, 0, "新出处可用时旧 session.modelCatalog 不被调用");
+    const snap = bridge.getSnapshot();
+    assert.equal(snap.status, "ready", "新出处成功 → ready");
+    assert.deepEqual(snap.groups, groups, "候选取 value.groups");
+    assert.equal(snap.note, "", "成功载荷 failures 不呈现（note 空）");
+    for (const event of ["llm/adapters-updated", "llm/models-updated", "settings/document-updated", "credentials/reference-updated"]) {
+      assert.ok(events.includes(event), "刷新键注册：" + event);
+    }
+    handlers.get("llm/models-updated")();
+    await tick();
+    assert.equal(calls.models, 2, "llm/models-updated 触发重拉目录");
+    bridge.dispose();
+  }
+
+  /* 旧出处回落：无 models 时走 session.modelCatalog()。 */
+  {
+    let legacyCalls = 0;
+    const bridge = exportsShape.createModelBridge({
+      remote: {
+        session: {
+          async modelCatalog() {
+            legacyCalls += 1;
+            return { ok: true, value: { groups } };
+          }
+        }
+      }
+    });
+    await tick();
+    assert.equal(legacyCalls, 1, "旧宿主回落：调用 session.modelCatalog()");
+    assert.equal(bridge.getSnapshot().status, "ready", "旧出处成功 → ready");
+    assert.deepEqual(bridge.getSnapshot().groups, groups, "旧出处候选同源解析");
+    bridge.dispose();
+  }
+
+  /* 双缺降级：status error / 空候选 / 空注记。 */
+  {
+    const bridge = exportsShape.createModelBridge({ remote: {} });
+    await tick();
+    assert.deepEqual(bridge.getSnapshot(), { status: "error", groups: [], note: "" }, "双缺 → status error 空候选");
+    bridge.dispose();
+  }
+
+  /* failures 只进降级注记：失败信封可取明细 → note；ok:true 空 groups 仍 ready 空候选。 */
+  {
+    const failed = exportsShape.createModelBridge({
+      remote: {
+        models: {
+          async catalog() {
+            return {
+              ok: false,
+              value: {
+                failures: [
+                  { id: "a", name: "A", message: "x" },
+                  { id: "b", name: "B", message: "y" }
+                ]
+              }
+            };
+          }
+        }
+      }
+    });
+    await tick();
+    assert.equal(failed.getSnapshot().status, "error", "失败信封 → error");
+    assert.deepEqual(failed.getSnapshot().groups, [], "失败不产出候选");
+    assert.equal(failed.getSnapshot().note, "2 个 provider 目录读取失败", "失败信封 failures → 归一化注记");
+    failed.dispose();
+
+    const empty = exportsShape.createModelBridge({
+      remote: {
+        models: {
+          async catalog() {
+            return { ok: true, value: { groups: [], failures: [{ id: "a", name: "A", message: "x" }] } };
+          }
+        }
+      }
+    });
+    await tick();
+    assert.deepEqual(empty.getSnapshot(), { status: "ready", groups: [], note: "" }, "ok:true 空 groups 维持 ready 空候选，不引入新降级态");
+    empty.dispose();
+  }
 }
 
 /* sourcemap 同步产出（宿主 client-modules 探测组装索引 map）。 */

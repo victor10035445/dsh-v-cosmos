@@ -1038,7 +1038,7 @@ function tick() { return new Promise((resolve) => setTimeout(resolve, 0)); }
   assert.ok(client.includes("worksCacheByWs.set(id, entries)"), "per 钻取星座缓存");
   assert.ok(client.includes("worksFocusListOf(entries)"), "焦点集合投影（id/relPath/显示名/kind/exists）");
   assert.ok(client.includes("disposers.push(drillStore.subscribe(() => syncWorksScope()));"), "钻取作用域驱动 works 拉取");
-  assert.ok(client.includes("inject: () => ({ launch: launchFace, paths: pathsSettings, templateNames: templateNamesFace, patLineDim: patLineDimFace, worksFace: worksFaceSettings })"), "设置页注入 works face");
+  assert.ok(client.includes("inject: () => ({ launch: launchFace, paths: pathsSettings, templateNames: templateNamesFace, patLineDim: patLineDimFace, worksFace: worksFaceSettings, transfer: transferFace })"), "设置页注入 works / transfer face");
   assert.ok(!client.includes("fieldMode"), "面切换不改周边界面（无 fieldMode 让位）");
   assert.ok(!(client.match(/\{!fieldMode \? \(/g) ?? []).length, "提案面板/队列/会话面板/动作条两面保持一致");
   assert.ok(client.includes("onFaceChange: (info) =>"), "引擎面状态回调接线（观测面）");

@@ -96,7 +96,7 @@ import { FLOAT_ATTACH_WATCH_MS, FLOAT_IMAGE_ACCEPT, FLOAT_IMAGE_TYPES, FLOAT_TEX
 /* 宿主当前会话跟随（add-cosmos-host-session-follow）：单点出口 / 变化沿 / 开页定位的
    纯逻辑面收敛在模块内（可冒烟直测），控制器只做接线与 disposers 回收。 */
 import { createHostSessionFollow, currentSessionIdOf, wsIdBySessionId } from "./host-session-follow.mjs";
-import { catalogOptions, describeButtonModel, highestEffort } from "./model-catalog.mjs";
+import { catalogOptions, describeButtonModel, highestEffort, pickCatalogSource } from "./model-catalog.mjs";
 import {
   CONFIG_API_PATH,
   adaptConfigFormsChannel,
@@ -108,8 +108,9 @@ import {
 } from "./settings-seam.mjs";
 import { CONSTELLATION_PROFILE, constButtonDraftOf, constButtonIssue, createButtonSettingsController } from "./button-settings.mjs";
 import { createPathsSettingsController } from "./paths-settings.mjs";
+import { createConfigTransferController, interpolateTemplate } from "./config-transfer.mjs";
 import { createWarpPlanSettingsController, resolveWarpPlanEntries, warpPlanSectionOf } from "./warp-plan.mjs";
-import { COSMOS_SETTINGS_CSS, CosmosActionsPanel, CosmosGeneralPanel, CosmosNavPanel, CosmosPathsSection, CosmosShortcutsPanel, CosmosSkinPanel, CosmosWarpPanel, CosmosSettingsSection, SETTINGS_TAB_SLOT } from "./settings-ui.jsx";
+import { COSMOS_SETTINGS_CSS, CosmosActionsPanel, CosmosConfigTransferSection, CosmosGeneralPanel, CosmosNavPanel, CosmosPathsSection, CosmosShortcutsPanel, CosmosSkinPanel, CosmosWarpPanel, CosmosSettingsSection, SETTINGS_TAB_SLOT } from "./settings-ui.jsx";
 /* 快捷键纯逻辑（add-cosmos-shortcuts）：键位池/规范形/匹配器/净房/跨域查重单一来源——
    外壳分发（关闭链 + 按钮键 + 浮窗语音）与设置面全部经此模块，不散落硬编码。 */
 import {
@@ -3987,6 +3988,10 @@ function ConstellationFloatDock(props) {
      仅当所选模型带等级元数据时呈现（默认最高级，settings 页先例）。切换失败不阻断、
      选择回落「会话当前模型」（与按钮绑定切换的失败纪律一致）。 ── */
   const catalog = modelsState !== null && typeof modelsState === "object" ? modelsState.catalog : null;
+  /* 降级注记（fix-cosmos-models-remote-catalog 1.2）：桥内归一化的 provider 失败明细，
+     仅在降级提示拼接；MUST NOT 参与候选构建。 */
+  const catalogNote = catalog !== null && typeof catalog === "object" && catalog.status !== "ready"
+    && typeof catalog.note === "string" ? catalog.note : "";
   const modelView = describeButtonModel(
     modelSel !== null && modelSel.model !== null ? modelSel.model : undefined,
     catalog
@@ -4414,7 +4419,9 @@ function ConstellationFloatDock(props) {
               <span className="dsh-cosmos-const-float-model-note">{tr("cosmos.constFloat.modelFallback", "已按会话当前模型")}</span>
             ) : null}
             {modelView.degraded ? (
-              <span className="dsh-cosmos-const-float-model-note">{tr("cosmos.constFloat.modelDegraded", "模型目录不可用")}</span>
+              <span className="dsh-cosmos-const-float-model-note">
+                {tr("cosmos.constFloat.modelDegraded", "模型目录不可用")}{catalogNote !== "" ? " · " + catalogNote : ""}
+              </span>
             ) : null}
             {/* 语音钮三分支（fix-cosmos-const-float-voice design D4 / spec「未启用置灰呈现」）：
                 语音可用 = 正常状态机钮（idle → 语音 / recording → 停止 / transcribing → 转写中…）；
@@ -8256,39 +8263,146 @@ function installSettingsStyles(ctx) {
 }
 
 /**
- * 模型目录桥（add-cosmos-proposal-actions 5.2 / 4.5；可选注入 `remote`/`remote.session`/
- * `sessions`）：目录与会话模型切换都走官方 client remote（与会话模型菜单同源）。
- * 目录 store 随官方三个 remote 事件重载、连接重置清旧值；失败/不可用 → status "error"。
+ * 模型目录桥作用域视图（fix-cosmos-models-remote-catalog D1）：`remote.models` 是独立
+ * 服务键——旧宿主无此 namespace（不注入、不把缺席当注入失败），新宿主也可能晚挂载。
+ * 经 `scope.get` 无注入要求地现取当前 namespace（每次属性读取都求值，不在桥创建时
+ * 一次性捕获）；`remote.session` / `$on` / `sessions` / `on` 保持原注入面。
+ */
+function modelBridgeScopeOf(scope) {
+  const namespaceOf = (name) => {
+    try {
+      return typeof scope?.get === "function" ? scope.get(name, true) : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const rootOf = () => {
+    try {
+      return scope && typeof scope === "object" ? scope.remote : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  return {
+    get remote() {
+      const root = rootOf();
+      return {
+        get models() {
+          const models = namespaceOf("remote.models");
+          if (models !== undefined && models !== null) return models;
+          try {
+            return root && typeof root === "object" ? root.models : undefined;
+          } catch {
+            return undefined;
+          }
+        },
+        get session() {
+          try {
+            return root && typeof root === "object" ? root.session : undefined;
+          } catch {
+            return undefined;
+          }
+        },
+        get $on() {
+          const on = root && typeof root === "object" ? root.$on : undefined;
+          return typeof on === "function" ? (event, listener) => root.$on(event, listener) : undefined;
+        }
+      };
+    },
+    get sessions() {
+      try {
+        return scope && typeof scope === "object" ? scope.sessions : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    on: (() => {
+      try {
+        if (scope && typeof scope === "object" && typeof scope.on === "function") {
+          return (event, listener) => scope.on(event, listener);
+        }
+      } catch {
+        /* 作用域 on 不可读 → 不订阅连接重置（与缺席同口径） */
+      }
+      return undefined;
+    })()
+  };
+}
+
+/**
+ * provider 级失败明细（`value.failures`，新目录形状独有字段）→ 展示注记。
+ * 仅在桥落降级时调用：`ok:false` 信封通常无 value，取不到即空注记；明细
+ * MUST NOT 参与候选构建、MUST NOT 触发任何改写。
+ */
+function catalogFailureNoteOf(...sources) {
+  for (const source of sources) {
+    if (source === null || typeof source !== "object") continue;
+    const value = source.value !== null && typeof source.value === "object" ? source.value : undefined;
+    const error = source.error !== null && typeof source.error === "object" ? source.error : undefined;
+    const details = error !== undefined && error.details !== null && typeof error.details === "object" ? error.details : undefined;
+    const ownDetails = source.details !== null && typeof source.details === "object" ? source.details : undefined;
+    const failures = Array.isArray(source.failures)
+      ? source.failures
+      : value !== undefined && Array.isArray(value.failures)
+        ? value.failures
+        : details !== undefined && Array.isArray(details.failures)
+          ? details.failures
+          : ownDetails !== undefined && Array.isArray(ownDetails.failures)
+            ? ownDetails.failures
+            : undefined;
+    if (failures === undefined) continue;
+    return failures.length > 0 ? `${failures.length} 个 provider 目录读取失败` : "";
+  }
+  return "";
+}
+
+/**
+ * 模型目录桥（add-cosmos-proposal-actions 5.2 / 4.5；fix-cosmos-models-remote-catalog 1.1–1.3；
+ * 可选注入 `remote`/`remote.session`/`sessions`）：目录与会话模型切换都走官方 client remote
+ * （与会话模型菜单同源）。目录出处于每次 `load()` 现探（models Remote namespace 优先、旧
+ * `session.modelCatalog` 回落、双缺 → status "error"）；`value.failures` 只归一化为降级
+ * 注记（`note`），不参与候选构建。目录 store 随官方四个 remote 事件重载、连接重置清旧值。
  */
 function createModelBridge(scope) {
   const remote = scope && typeof scope === "object" ? scope.remote : undefined;
   const sessions = scope && typeof scope === "object" ? scope.sessions : undefined;
   const session = remote && typeof remote === "object" ? remote.session : undefined;
-  const supportsCatalog = session !== undefined && session !== null && typeof session.modelCatalog === "function";
-  const store = createSnapshotStore({ status: "idle", groups: [] });
+  const store = createSnapshotStore({ status: "idle", groups: [], note: "" });
   let generation = 0;
   let inflight = null;
+  const requestCatalog = (kind) => {
+    if (kind === "models") {
+      const remoteNow = scope && typeof scope === "object" ? scope.remote : undefined;
+      const models = remoteNow && typeof remoteNow === "object" ? remoteNow.models : undefined;
+      if (models === undefined || models === null || typeof models.catalog !== "function") {
+        throw new Error("models catalog unavailable");
+      }
+      return models.catalog();
+    }
+    return session.modelCatalog();
+  };
   const load = () => {
-    if (!supportsCatalog) {
-      store.set({ status: "error", groups: [] });
+    const source = pickCatalogSource(scope);
+    if (source.kind === "none") {
+      store.set({ status: "error", groups: [], note: "" });
       return Promise.resolve();
     }
     if (inflight !== null) return inflight;
     const token = generation;
-    store.set({ status: "loading", groups: [] });
+    store.set({ status: "loading", groups: [], note: "" });
     const operation = Promise.resolve()
-      .then(() => session.modelCatalog())
+      .then(() => requestCatalog(source.kind))
       .then((response) => {
         if (token !== generation) return;
         if (!response || response.ok !== true) {
-          store.set({ status: "error", groups: [] });
+          store.set({ status: "error", groups: [], note: catalogFailureNoteOf(response) });
           return;
         }
         const value = response.value;
-        store.set({ status: "ready", groups: value && Array.isArray(value.groups) ? value.groups : [] });
+        store.set({ status: "ready", groups: value && Array.isArray(value.groups) ? value.groups : [], note: "" });
       })
-      .catch(() => {
-        if (token === generation) store.set({ status: "error", groups: [] });
+      .catch((error) => {
+        if (token === generation) store.set({ status: "error", groups: [], note: catalogFailureNoteOf(error) });
       })
       .finally(() => {
         if (inflight === operation) inflight = null;
@@ -8304,12 +8418,12 @@ function createModelBridge(scope) {
   const reset = () => {
     generation += 1;
     inflight = null;
-    store.set({ status: "idle", groups: [] });
+    store.set({ status: "idle", groups: [], note: "" });
     load();
   };
   const offs = [];
   if (remote && typeof remote.$on === "function") {
-    for (const event of ["llm/adapters-updated", "settings/document-updated", "credentials/reference-updated"]) {
+    for (const event of ["llm/adapters-updated", "llm/models-updated", "settings/document-updated", "credentials/reference-updated"]) {
       const off = remote.$on(event, refresh);
       if (typeof off === "function") offs.push(off);
     }
@@ -8565,6 +8679,32 @@ export function apply(ctx) {
     ? Promise.resolve({ ok: false, unavailable: true, error: "" })
     : modelBridge.select(sessionId, model));
 
+  /* 配置快照面（add-cosmos-config-import-export 2.x / 3.1）：导出组装与导入编排的唯一
+     落点——导入写路径 = `scope.writeSections` **一次 CAS 整份替换**（逐节 set/unset 组合
+     非原子，MUST NOT 采用；宿主 fallback 通道无此能力 → 导入入口降级、仅导出可用）；
+     读路径复用设置作用域的生效值（与设置页所见一致）；模型裁决读共享模型目录桥；
+     成功 toast 走页面外宿主 toast（设置页不在 Cosmos 整页作用域内，引擎 toast 不可用）。 */
+  const transferFace = createConfigTransferController({
+    getScope: () => activeScope,
+    getCatalog: () => modelsStore.getSnapshot().catalog,
+    notify: (text, isError) => showCosmosToast(text, isError === true),
+    summarizeImport: ({ counts, report }) => {
+      /* 词典主体 + 中文基线（未登记/未就绪时 t(key) 可能回键名 → 回落基线，防脏 key 直出）。 */
+      const imported = sectionT("cosmos.settings.configTransferImported");
+      const template = typeof imported === "string" && imported && imported !== "cosmos.settings.configTransferImported"
+        ? imported
+        : "已导入：按钮 {buttons} 条 / 星座动作 {constButtons} 条 / 曲率计划 {bars} 条；模型绑定回退 {modelFallbacks} 个，推理等级回退 {levelFallbacks} 个";
+      return interpolateTemplate(template, {
+        buttons: counts?.buttons ?? 0,
+        constButtons: counts?.constellationButtons ?? 0,
+        bars: counts?.bars ?? 0,
+        modelFallbacks: Array.isArray(report?.modelFallbacks) ? report.modelFallbacks.length : 0,
+        levelFallbacks: Array.isArray(report?.levelFallbacks) ? report.levelFallbacks.length : 0
+      });
+    },
+    now: () => Date.now()
+  });
+
   const tryInject = (deps, callback, label) => {
     if (typeof ctx.inject !== "function") return;
     try {
@@ -8593,9 +8733,10 @@ export function apply(ctx) {
     return activeScope.attach(channel) ?? undefined;
   }, "configForms channel");
 
-  /* 模型目录桥（`remote.<namespace>` 是独立服务键 → MUST 声明 "remote.session"）。 */
+  /* 模型目录桥（`remote.<namespace>` 是独立服务键 → MUST 声明 "remote.session"；
+     `remote.models` 经作用域视图现取：旧宿主缺席不阻断桥，新宿主晚挂载可被下次 load 拾取）。 */
   tryInject(["remote", "remote.session", "sessions"], (scope) => {
-    modelBridge = createModelBridge(scope);
+    modelBridge = createModelBridge(modelBridgeScopeOf(scope));
     offModelBridge = modelBridge.subscribe(publishCatalog);
     publishCatalog();
     return () => {
@@ -8752,6 +8893,7 @@ export function apply(ctx) {
     constButtonsStore.dispose();
     pathsSettings.dispose();
     warpPlanSettings.dispose();
+    transferFace.dispose();
     offWarpPlan?.();
     activeScope.dispose();
     cosmosButtonsFace.set({ buttons: [] });
@@ -8963,7 +9105,7 @@ export function apply(ctx) {
         order: -1,
         label: () => sectionT("cosmos.settings.tabGeneral"),
         locale: NS,
-        inject: () => ({ launch: launchFace, paths: pathsSettings, templateNames: templateNamesFace, patLineDim: patLineDimFace, worksFace: worksFaceSettings })
+        inject: () => ({ launch: launchFace, paths: pathsSettings, templateNames: templateNamesFace, patLineDim: patLineDimFace, worksFace: worksFaceSettings, transfer: transferFace })
       },
       CosmosGeneralPanel
     )
@@ -9208,7 +9350,7 @@ export function apply(ctx) {
 
 /* 冒烟测试观测面（hive exports 先例）：只读镜像 + 纯函数引用，供 bundle 级冒烟
    直测导出面与推导口径；运行时行为不受影响。 */
-export { cosmosOpenStore, cosmosLaunchStore, cosmosDockStore, cosmosTemplateNamesStore, cosmosPatLineDimStore, applyLaunchMode, currentLaunchMode, launchCosmosEntry, CosmosDockBody, dockEntryPlanOf, findDockTabOf, dockPresenceOf, pageCloseActionOf, dockFallbackNoticeKeyOf, COSMOS_DOCK_TAB_ID, COSMOS_DOCK_TAB_KIND, CosmosGeneralPanel, CosmosPathsSection, createPathsSettingsController, sceneVersionStore, filterStore, drillStore, engineSelectStore, engineHoverStore, cosmosButtonsFace, cosmosConstButtonsFace, cosmosSkinStore, cosmosNavStore, cosmosShortcutsStore, cosmosButtonDraftsStore, cosmosSessionPanelStore, cosmosQueueStore, refreshQueue, cosmosWarpStore, cosmosWarpPlanStore, refreshWarp, cosmosSelectHealthOf, currentShortcuts, buttonDraftsOf, floatOpenOf, COSMOS_SKINS, COSMOS_SKIN_IDS, COSMOS_DEFAULT_SKIN, createSkin, applySkinTokens, mergeScene, sceneDiffLevel, planetStateOf, relativeTime, matchWorkspaces, filteredPositions, findRegisteredWorkspace, normalizeWorkspacePath, isWindowsPlatform, isEmptyConstellation, projectPanel, projectQueuePanel, projectWarpPanel, queueScopeOf, warpScopeOf, warpPendingTargetKeysOf, queuePendingKeysOf, queueEnqueuedKeyOf, projectSessionPanel, sessionKeyOf, findCard, proposalKeyOf, assembleMessage, assembleEmbryoMessage, actionButtonVisible, draftMatches, isBlankDraft, pendingReadinessOf, createActionGate, createPendingActionStore, createActionExecutor, createEmbryoActionExecutor, consumePendingAction, explorationTargetOf, createModelBridge, ProposalPanel, SessionPanel, QueuePanel, ActionBar, ConstActionBar, TemplatePicker, ActionHeroDock, ConstellationFloatDock, EmbryoActionDock, CosmosSettingsSection, CosmosActionsPanel, CosmosSkinPanel, CosmosNavPanel, CosmosShortcutsPanel, CosmosWarpPanel, SKIN_D_PALETTE, createSkinD, createCosmosEngine, isUiChromeTarget, fetchScene, subscribeCosmosEvents, bindSession, fetchQueue, queueAction, fetchWarp, warpAction, loadCosmosSettings, saveCosmosSettings, COSMOS_SETTINGS_DEFAULTS, COSMOS_SETTINGS_BOUNDS, PENDING_DIVE_WAIT_MS, normalizeConstButtons, constButtonsSectionOf, constellationMessageOf, createFloatMarkerStore, createConstellationExecutor, floatPresentationOf, floatTextareaHeightOf, createButtonSettingsController, constButtonDraftOf, constButtonIssue, CONSTELLATION_PROFILE, isSessionArchiveOutcome, activitySummaryOf, archiveNoticeOf, archiveRequestFailureNotice, SHORTCUT_DEFAULTS, SHORTCUT_FIELDS, SHORTCUT_UI_ORDER, SHORTCUT_GLOBAL_KEYS, SHORTCUT_BUTTON_KEYS, shortcutLabelOf, shortcutMatches, shortcutsOf, shortcutConflictOf, shortcutsIssue, currentSessionIdOf, wsIdBySessionId, createHostSessionFollow, FLOAT_IMAGE_TYPES, FLOAT_IMAGE_ACCEPT, FLOAT_ATTACH_WATCH_MS, clipboardFilesOf, createAttachFace, floatSendPlanOf, floatWatchOutcomeOf, floatAttachmentsPendingOf, intakeFloatImages, removeFloatAttachment };
+export { cosmosOpenStore, cosmosLaunchStore, cosmosDockStore, cosmosTemplateNamesStore, cosmosPatLineDimStore, applyLaunchMode, currentLaunchMode, launchCosmosEntry, CosmosDockBody, dockEntryPlanOf, findDockTabOf, dockPresenceOf, pageCloseActionOf, dockFallbackNoticeKeyOf, COSMOS_DOCK_TAB_ID, COSMOS_DOCK_TAB_KIND, CosmosGeneralPanel, CosmosPathsSection, CosmosConfigTransferSection, createPathsSettingsController, sceneVersionStore, filterStore, drillStore, engineSelectStore, engineHoverStore, cosmosButtonsFace, cosmosConstButtonsFace, cosmosSkinStore, cosmosNavStore, cosmosShortcutsStore, cosmosButtonDraftsStore, cosmosSessionPanelStore, cosmosQueueStore, refreshQueue, cosmosWarpStore, cosmosWarpPlanStore, refreshWarp, cosmosSelectHealthOf, currentShortcuts, buttonDraftsOf, floatOpenOf, COSMOS_SKINS, COSMOS_SKIN_IDS, COSMOS_DEFAULT_SKIN, createSkin, applySkinTokens, mergeScene, sceneDiffLevel, planetStateOf, relativeTime, matchWorkspaces, filteredPositions, findRegisteredWorkspace, normalizeWorkspacePath, isWindowsPlatform, isEmptyConstellation, projectPanel, projectQueuePanel, projectWarpPanel, queueScopeOf, warpScopeOf, warpPendingTargetKeysOf, queuePendingKeysOf, queueEnqueuedKeyOf, projectSessionPanel, sessionKeyOf, findCard, proposalKeyOf, assembleMessage, assembleEmbryoMessage, actionButtonVisible, draftMatches, isBlankDraft, pendingReadinessOf, createActionGate, createPendingActionStore, createActionExecutor, createEmbryoActionExecutor, consumePendingAction, explorationTargetOf, createModelBridge, ProposalPanel, SessionPanel, QueuePanel, ActionBar, ConstActionBar, TemplatePicker, ActionHeroDock, ConstellationFloatDock, EmbryoActionDock, CosmosSettingsSection, CosmosActionsPanel, CosmosSkinPanel, CosmosNavPanel, CosmosShortcutsPanel, CosmosWarpPanel, SKIN_D_PALETTE, createSkinD, createCosmosEngine, isUiChromeTarget, fetchScene, subscribeCosmosEvents, bindSession, fetchQueue, queueAction, fetchWarp, warpAction, loadCosmosSettings, saveCosmosSettings, COSMOS_SETTINGS_DEFAULTS, COSMOS_SETTINGS_BOUNDS, PENDING_DIVE_WAIT_MS, normalizeConstButtons, constButtonsSectionOf, constellationMessageOf, createFloatMarkerStore, createConstellationExecutor, floatPresentationOf, floatTextareaHeightOf, createButtonSettingsController, constButtonDraftOf, constButtonIssue, CONSTELLATION_PROFILE, isSessionArchiveOutcome, activitySummaryOf, archiveNoticeOf, archiveRequestFailureNotice, SHORTCUT_DEFAULTS, SHORTCUT_FIELDS, SHORTCUT_UI_ORDER, SHORTCUT_GLOBAL_KEYS, SHORTCUT_BUTTON_KEYS, shortcutLabelOf, shortcutMatches, shortcutsOf, shortcutConflictOf, shortcutsIssue, currentSessionIdOf, wsIdBySessionId, createHostSessionFollow, FLOAT_IMAGE_TYPES, FLOAT_IMAGE_ACCEPT, FLOAT_ATTACH_WATCH_MS, clipboardFilesOf, createAttachFace, floatSendPlanOf, floatWatchOutcomeOf, floatAttachmentsPendingOf, intakeFloatImages, removeFloatAttachment };
 
 /* 文案（zh/en 成对；引擎内嵌中文提示为 demo 语言的既定呈现）。 */
 const DICT = {
@@ -9496,6 +9638,42 @@ const DICT = {
     "cosmos.settings.pathsSaveFailed": "保存未生效（可能已被他端修改），请重试",
     "cosmos.settings.pathsDiscard": "放弃修改",
     "cosmos.settings.pathsDirMissing": "目录不存在（仍已保存，可先配后建）：",
+    /* 配置快照（add-cosmos-config-import-export 2.5）：导出 / 导入入口、预览、报告与
+       全部错误文案（错误行按 face 的稳定 code 取文案，诊断原文按需附注）。 */
+    "cosmos.settings.configTransferLegend": "配置快照",
+    "cosmos.settings.configTransferHint": "导出本机共享配置的动作按钮 / 星座动作 / 曲率计划三节，可在另一台机器导入（整份替换；路径配置不参与）；导入前先预览确认。",
+    "cosmos.settings.configTransferLoading": "正在读取配置…",
+    "cosmos.settings.configTransferFaceMissing": "配置快照暂不可用：插件页面未就绪（刷新页面后重试）。",
+    "cosmos.settings.configTransferNotWritable": "配置快照在此连接不可用（配置通道只读或未升级）：页面其余设置不受影响。",
+    "cosmos.settings.configTransferUnavailable": "配置仍在读取中，请稍候",
+    "cosmos.settings.configTransferNoSections": "此连接不支持整份替换导入（配置通道未提供多节原子写入）：仍可导出。",
+    "cosmos.settings.configTransferExport": "导出配置快照",
+    "cosmos.settings.configTransferExported": "已导出配置快照",
+    "cosmos.settings.configTransferImport": "选择快照文件…",
+    "cosmos.settings.configTransferImporting": "写入中…",
+    "cosmos.settings.configTransferConfirm": "确认导入",
+    "cosmos.settings.configTransferCancel": "取消",
+    "cosmos.settings.configTransferPreviewTitle": "导入预览（确认后整份替换）",
+    "cosmos.settings.configTransferPreviewCounts": "将写入：按钮 {buttons} 条 / 星座动作 {constButtons} 条 / 曲率计划 {bars} 条",
+    "cosmos.settings.configTransferPreviewCleared": "将清空（快照未包含）",
+    "cosmos.settings.configTransferPreviewDegraded": "模型目录不可用，绑定未裁决：将按快照原样导入",
+    "cosmos.settings.configTransferPreviewModelFallbacks": "模型绑定回退（改为跟随会话）：{modelFallbacks}",
+    "cosmos.settings.configTransferPreviewLevelFallbacks": "推理等级回退（保留模型）：{levelFallbacks}",
+    "cosmos.settings.configTransferImported": "已导入：按钮 {buttons} 条 / 星座动作 {constButtons} 条 / 曲率计划 {bars} 条；模型绑定回退 {modelFallbacks} 个，推理等级回退 {levelFallbacks} 个",
+    "cosmos.settings.configTransferConflict": "保存未生效，请重试",
+    "cosmos.settings.configTransferWriteFailed": "导入失败",
+    "cosmos.settings.configTransferNoPreview": "请先选择快照文件并完成预览",
+    "cosmos.settings.configTransferInvalidJson": "不是有效的 Cosmos 配置快照（JSON 解析失败）",
+    "cosmos.settings.configTransferInvalidKind": "不是有效的 Cosmos 配置快照（kind 不符）",
+    "cosmos.settings.configTransferInvalidVersion": "不是有效的 Cosmos 配置快照（版本不受支持）",
+    "cosmos.settings.configTransferInvalidSections": "不是有效的 Cosmos 配置快照（sections 形状非法）",
+    "cosmos.settings.configTransferUnknownSection": "快照含未知节",
+    "cosmos.settings.configTransferInvalidSection": "快照节校验失败",
+    "cosmos.settings.configTransferDangling": "曲率计划引用了快照中不存在的动作条",
+    "cosmos.settings.configTransferDrift": "当前配置含不可保存的漂移值（设置页标「不可用」的项），请先修复再导出",
+    "cosmos.settings.configTransferSectionButtons": "按钮",
+    "cosmos.settings.configTransferSectionConstButtons": "星座动作",
+    "cosmos.settings.configTransferSectionWarpPlan": "曲率计划",
     "cosmos.settings.tabActions": "快捷动作",
     "cosmos.settings.tabConstActions": "星座动作",
     "cosmos.settings.tabSkins": "皮肤",
@@ -9940,6 +10118,42 @@ const DICT = {
     "cosmos.settings.pathsSaveFailed": "Save did not take effect (it may have changed elsewhere); please retry",
     "cosmos.settings.pathsDiscard": "Discard changes",
     "cosmos.settings.pathsDirMissing": "Directory does not exist (saved anyway; configure before creating):",
+    /* Config snapshot (add-cosmos-config-import-export 2.5): entry / preview / report /
+       error copy; error rows map the face's stable code to these keys. */
+    "cosmos.settings.configTransferLegend": "Config snapshot",
+    "cosmos.settings.configTransferHint": "Export the three shared sections (action buttons / constellation actions / warp plan) to a portable JSON file, or import one on another machine (whole-section replacement; path settings are not included). Review the preview before importing.",
+    "cosmos.settings.configTransferLoading": "Loading configuration…",
+    "cosmos.settings.configTransferFaceMissing": "Config snapshot is unavailable: the plugin page is not ready (refresh the page and retry).",
+    "cosmos.settings.configTransferNotWritable": "Config snapshot is unavailable on this connection (config channel is read-only or not upgraded); other settings are unaffected.",
+    "cosmos.settings.configTransferUnavailable": "Configuration is still loading; please wait",
+    "cosmos.settings.configTransferNoSections": "This connection does not support whole-snapshot import (no atomic multi-section write); export is still available.",
+    "cosmos.settings.configTransferExport": "Export config snapshot",
+    "cosmos.settings.configTransferExported": "Exported config snapshot",
+    "cosmos.settings.configTransferImport": "Choose snapshot file…",
+    "cosmos.settings.configTransferImporting": "Writing…",
+    "cosmos.settings.configTransferConfirm": "Confirm import",
+    "cosmos.settings.configTransferCancel": "Cancel",
+    "cosmos.settings.configTransferPreviewTitle": "Import preview (whole replacement on confirm)",
+    "cosmos.settings.configTransferPreviewCounts": "Will write: {buttons} buttons / {constButtons} constellation actions / {bars} warp bars",
+    "cosmos.settings.configTransferPreviewCleared": "Will be cleared (missing from snapshot)",
+    "cosmos.settings.configTransferPreviewDegraded": "Model catalog unavailable: bindings were not adjudicated and will be imported as-is",
+    "cosmos.settings.configTransferPreviewModelFallbacks": "Model bindings rolled back (follow session): {modelFallbacks}",
+    "cosmos.settings.configTransferPreviewLevelFallbacks": "Reasoning levels rolled back (model kept): {levelFallbacks}",
+    "cosmos.settings.configTransferImported": "Imported: {buttons} buttons / {constButtons} constellation actions / {bars} warp bars; {modelFallbacks} model bindings and {levelFallbacks} reasoning levels rolled back",
+    "cosmos.settings.configTransferConflict": "Save did not take effect; please retry",
+    "cosmos.settings.configTransferWriteFailed": "Import failed",
+    "cosmos.settings.configTransferNoPreview": "Choose a snapshot file and finish the preview first",
+    "cosmos.settings.configTransferInvalidJson": "Not a valid Cosmos config snapshot (invalid JSON)",
+    "cosmos.settings.configTransferInvalidKind": "Not a valid Cosmos config snapshot (unexpected kind)",
+    "cosmos.settings.configTransferInvalidVersion": "Not a valid Cosmos config snapshot (unsupported version)",
+    "cosmos.settings.configTransferInvalidSections": "Not a valid Cosmos config snapshot (invalid sections shape)",
+    "cosmos.settings.configTransferUnknownSection": "Snapshot contains an unknown section",
+    "cosmos.settings.configTransferInvalidSection": "Snapshot section failed validation",
+    "cosmos.settings.configTransferDangling": "Warp plan references a button missing from the snapshot",
+    "cosmos.settings.configTransferDrift": "Current configuration contains values that cannot be saved (items marked unavailable in settings); fix them before exporting",
+    "cosmos.settings.configTransferSectionButtons": "Buttons",
+    "cosmos.settings.configTransferSectionConstButtons": "Constellation actions",
+    "cosmos.settings.configTransferSectionWarpPlan": "Warp plan",
     "cosmos.settings.tabActions": "Quick actions",
     "cosmos.settings.tabConstActions": "Constellation actions",
     "cosmos.settings.tabSkins": "Skins",

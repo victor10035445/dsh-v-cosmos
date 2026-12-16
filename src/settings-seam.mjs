@@ -9,7 +9,9 @@
  *  三条皆缺 → 合成只读作用域（设置页 notWritable、动作条不渲染、插件激活不受阻）。
  *
  * 通道形状统一为：`getSnapshot() → {status, value, base, user, revision, writable, mode}`、
- * `subscribe(cb)`、`set(key, value)`、`unset(key)`。
+ * `subscribe(cb)`、`set(key, value)`、`unset(key)`；可选能力 `writeSections(sections)` /
+ * `refresh()`（仅自营 API 通道提供——配置快照导入的整份替换依赖多节一次原子写入，
+ * 宿主 fallback 通道缺席时导入入口降级而非逐节组合写入）。
  *
  * 本模块零 React / 零 DOM：`createApiChannel` 的 fetch 与时钟可注入，
  * test/settings-panel-smoke.mjs 直测 CAS 409 重试流与降级链。
@@ -138,6 +140,28 @@ export function createActiveScope() {
     },
     set: (key, value) => inner.set(key, value),
     unset: (key) => inner.unset(key),
+    /**
+     * 多节一次 CAS 原子写入（add-cosmos-config-import-export 3.1 / design D3）：
+     * 配置快照导入的整份替换必须**一次**携带三节（逐节 set/unset 组合非原子，MUST NOT 采用）。
+     * 当前通道未提供该方法（宿主 settingsScope / configForms fallback）→ reject，
+     * 由 `supportsWriteSections()` 提前声明能力（导入入口据此降级）。
+     * @param {Record<string, unknown>} sections 节补丁（`null` = unset 该节）
+     * @returns {Promise<void>}
+     */
+    writeSections: (sections) => {
+      const write = inner?.writeSections;
+      if (typeof write !== "function") {
+        return Promise.reject(new Error("dsh-v-cosmos: multi-section write is unavailable on this host"));
+      }
+      return write.call(inner, sections);
+    },
+    /** 当前通道是否支持多节一次原子写入（导入入口能力判据）。 */
+    supportsWriteSections: () => typeof inner?.writeSections === "function",
+    /** 重拉通道快照（导入确认前刷新 revision；通道不支持时 resolve）。 */
+    refresh: () => {
+      const refresh = inner?.refresh;
+      return typeof refresh === "function" ? Promise.resolve(refresh.call(inner)) : Promise.resolve();
+    },
     /**
      * 接入一个通道作用域。空闲时直接接通；活动连接持有期登记第一个后来者为待命。
      * @param {object|undefined|null} next
@@ -389,6 +413,17 @@ export function createApiChannel(options = {}) {
     },
     set: (key, value) => write({ [key]: value }),
     unset: (key) => write({ [key]: null }),
+    /**
+     * 多节一次 CAS 原子写入（add-cosmos-config-import-export 3.1 / design D3）：
+     * 与 `set`/`unset` **同端点、同 CAS 语义**（宿主 `PUT {baseRevision, sections}` 本就
+     * 一次接受多节），仅薄封装——非新端点。导入整份替换的唯一写入口。
+     * @param {Record<string, unknown>} sections 节补丁（`null` = unset 该节）
+     */
+    writeSections: (sections) => write(sections),
+    /** 导入确认前重拉快照刷新 revision（与轮询同源；失败按 reject 上抛由调用方提示）。 */
+    refresh: () => readSnapshot().then(settle),
+    /** 本通道支持多节原子写入（导入入口能力判据）。 */
+    supportsWriteSections: () => true,
     /** 登记 attach 句柄（首取失败自拆用；apply 内同步 attach 后立即调用）。 */
     bind(handle) {
       detach = typeof handle === "function" ? handle : null;

@@ -274,6 +274,10 @@ import {
   renderSkillTextReport,
   resolveTokenPath
 } from "./skill-provider.mjs";
+/* Web 路由准入策略选择器（fix-cosmos-webroute-auth 1.1/1.2）：loopback authority
+   → anonymous（GUI 内嵌窗口 + 本机技能链路可达）；其余 → required（远端无凭据仍 401）。
+   判定纯逻辑在 web-auth.mjs（冒烟直测）；本文件只在路由注册对象上声明 auth。 */
+import { routeAuthSelector } from "./web-auth.mjs";
 
 export const name = "dsh-v-cosmos";
 
@@ -2639,6 +2643,11 @@ export function apply(ctx, config, options = {}) {
     const dispose = ctx.webServer.register({
       kind: "prefix",
       path: API_PREFIX,
+      /* 整面准入声明（fix-cosmos-webroute-auth / design D1–D3）：宿主 WebRoute.auth
+         缺省 required（DSH 0.3.0-rc.2 起）→ 外部本地调用方整体 401。按请求求值的
+         选择器：loopback authority → anonymous；其余 → required（远端不裸奔）。
+         选择器读请求头 host（宿主 WebAuthRequest.url 的 hostname 为占位值）。 */
+      auth: routeAuthSelector(),
       handler: async (req, res) => {
         const url = new URL(req.url, "http://localhost");
         const route = url.pathname.slice(API_PREFIX.length) || "/";

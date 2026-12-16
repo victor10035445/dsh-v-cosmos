@@ -1,12 +1,44 @@
 /**
- * 模型目录取值纯函数（add-cosmos-proposal-actions 5.2 / design D6）。
+ * 模型目录取值纯函数（add-cosmos-proposal-actions 5.2 / design D6；
+ * fix-cosmos-models-remote-catalog 1.1 增补出处探测）。
  *
- * 独立纯逻辑模块——设置页模型/级别下拉与会话模型菜单同源（`remote.session.modelCatalog`
- * 的 `value.groups`），test/settings-panel-smoke.mjs 直测。零依赖：不触网、不读 store。
+ * 独立纯逻辑模块——设置页模型/级别下拉、星座浮窗模型选择器与按钮模型裁决/切换同源：
+ * DSH ≥ 0.3.0 经 `remote.models.catalog()` 的 `value.groups`，旧宿主回落
+ * `remote.session.modelCatalog()` 的 `value.groups`。test/settings-panel-smoke.mjs 直测。
+ * 零依赖：不触网、不读 store。
  */
 
 /** 已知推理等级顺序（官方 pi-ai / deepseek 两处适配器实测升序）。 */
 export const EFFORT_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/**
+ * 模型目录出处探测（fix-cosmos-models-remote-catalog design D1）：新出处 models
+ * Remote namespace 优先，旧出处 session.modelCatalog 回落，两者皆缺 → none。
+ * 纯函数，调用方于每次目录加载时求值（MUST NOT 在桥创建时一次性捕获）。
+ * 属性读取包 try/catch：宿主/桩的惰性 getter 抛错时按「该出处不可用」处理。
+ * @param {{remote?: {models?: {catalog?: Function}, session?: {modelCatalog?: Function}}}|null|undefined} scope
+ * @returns {{kind: "models"|"legacy"|"none"}}
+ */
+export function pickCatalogSource(scope) {
+  const read = (target, key) => {
+    if (target === null || (typeof target !== "object" && typeof target !== "function")) return undefined;
+    try {
+      return target[key];
+    } catch {
+      return undefined;
+    }
+  };
+  const remote = read(scope, "remote");
+  const models = read(remote, "models");
+  if (typeof read(models, "catalog") === "function") {
+    return { kind: "models" };
+  }
+  const session = read(remote, "session");
+  if (typeof read(session, "modelCatalog") === "function") {
+    return { kind: "legacy" };
+  }
+  return { kind: "none" };
+}
 
 /**
  * 级别默认最高：在已知等级序里取最大者；出现未知等级 id 时退回列表末项

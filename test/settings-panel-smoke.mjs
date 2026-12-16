@@ -20,7 +20,7 @@ import {
   createButtonSettingsController,
   moveButton
 } from "../src/button-settings.mjs";
-import { catalogOptions, describeButtonModel, highestEffort, modelKeyOf } from "../src/model-catalog.mjs";
+import { catalogOptions, describeButtonModel, highestEffort, modelKeyOf, pickCatalogSource } from "../src/model-catalog.mjs";
 import { buttonsSectionOf } from "../src/buttons.mjs";
 import {
   shortcutConflictOf,
@@ -608,6 +608,42 @@ const BUTTON = { name: "审查", prompt: "请使用 /cosmos-review 审查本提�
   /* 换模型后级别按新模型等级重算（spec 场景「级别默认最高与换算」） */
   const switched = describeButtonModel({ provider: "other", model: "m1" }, catalog);
   assert.equal(switched.levelValue, "high", "新模型最高等级");
+}
+
+/* ── 8b. 模型目录出处探测（fix-cosmos-models-remote-catalog 1.1/1.4）：三分支纯函数桩测 ── */
+{
+  const catalog = () => Promise.resolve({ ok: true, value: { groups: [] } });
+  const legacy = () => Promise.resolve({ ok: true, value: { groups: [] } });
+
+  assert.deepEqual(
+    pickCatalogSource({ remote: { models: { catalog }, session: { modelCatalog: legacy } } }),
+    { kind: "models" },
+    "新出处命中（models Remote 优先于旧出处）"
+  );
+  assert.deepEqual(
+    pickCatalogSource({ remote: { session: { modelCatalog: legacy } } }),
+    { kind: "legacy" },
+    "旧出处回落（models 缺席）"
+  );
+  assert.deepEqual(
+    pickCatalogSource({ remote: { models: {}, session: {} } }),
+    { kind: "none" },
+    "双缺降级（catalog/modelCatalog 皆非函数）"
+  );
+  assert.deepEqual(pickCatalogSource({ remote: {} }), { kind: "none" }, "remote 无 namespace → none");
+  assert.deepEqual(pickCatalogSource({}), { kind: "none" }, "无 remote → none");
+  assert.deepEqual(pickCatalogSource(null), { kind: "none" }, "null scope → none");
+  assert.deepEqual(
+    pickCatalogSource({ remote: { models: { catalog } } }),
+    { kind: "models" },
+    "仅新出处可用即命中"
+  );
+  assert.deepEqual(
+    pickCatalogSource({ remote: { session: { modelCatalog: legacy } } }).kind,
+    "legacy",
+    "返回值形状恒为 kind（无额外字段）"
+  );
+  assert.equal(Object.keys(pickCatalogSource({})).join(","), "kind", "none 分支形状恒为 { kind }");
 }
 
 /* ── 9. 投影读面容错（动作条数据面） ── */
