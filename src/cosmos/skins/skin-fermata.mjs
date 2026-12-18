@@ -38,6 +38,8 @@ import {
   segAlphaOf, dustBornK, satBornKOf, createVesselGuard, vesselAnchor,
   makeDustSprite, dustBatchDraw, patDotDraw
 } from '../skin-kit.mjs';
+import { drawPlate } from './plates.mjs';
+import { strokeOrbit } from '../skin-kit.mjs';
 
 /* 谱金（demo `complete`）——本皮肤唯一的高光色：总谱的暖黑谱金主调。 */
 const GOLD = '#ffd88a';
@@ -284,24 +286,19 @@ export function createSkinFermata() {
     dustColors: DUST,
 
     background(ctx, view) {
-      /* 音乐厅暗场：暖黑底 + 顶部金色顶光 */
-      ctx.fillStyle = '#0b0a09';
-      ctx.fillRect(0, 0, view.W, view.H);
-      const sp = ctx.createRadialGradient(view.W / 2, view.H * 0.08, 0, view.W / 2, view.H * 0.08, view.H);
-      sp.addColorStop(0, 'rgba(232,200,116,0.055)');
-      sp.addColorStop(1, 'rgba(232,200,116,0)');
-      ctx.fillStyle = sp;
-      ctx.fillRect(0, 0, view.W, view.H);
-      /* 五线谱底：五条金发丝线（全屏恒定，「这是一页总谱」） */
-      const gap = view.H * 0.042;
-      const y0 = view.H * 0.52;
+      drawPlate(ctx, view, 'fermata');
+      /* 五线谱随镜头微倾，近端张开。 */
+      const gap = view.H * 0.042 * (1 + (view.sky?.inward || 0) * .42);
+      const y0 = view.H * (.52 + (view.sky?.y || 0) * .11);
+      const lean = view.sky?.roll || 0;
       ctx.strokeStyle = 'rgba(232,200,116,0.10)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       for (let i = -2; i <= 2; i++) {
-        const y = Math.round(y0 + i * gap) + 0.5;
-        ctx.moveTo(0, y);
-        ctx.lineTo(view.W, y);
+        const y = y0 + i * gap;
+        const dy = lean * (view.H * .043 + i * gap * .22);
+        ctx.moveTo(0, y - dy);
+        ctx.bezierCurveTo(view.W * .33, y - gap * .55, view.W * .67, y + gap * .55, view.W, y + dy);
       }
       ctx.stroke();
       /* 背景星 = 谱纸上的暖尘（最亮者加一点十字星芒） */
@@ -385,9 +382,7 @@ export function createSkinFermata() {
         ctx.strokeStyle = hexA(STAFF, 0.14 * it.alpha);
         ctx.lineWidth = 1;
         ctx.setLineDash([5, 7]);
-        ctx.beginPath();
-        it.orbitPts.forEach(function (p, i) { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
-        ctx.stroke();
+        strokeOrbit(ctx, it);
         ctx.setLineDash([]);
         return;
       }

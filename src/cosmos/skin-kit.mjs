@@ -296,6 +296,54 @@ export function dustBatchDraw(brush, ctx, pts, colors, t, opts) {
   brush.draw(ctx, pts, colors, t, opts);
 }
 
+// A colour-neutral relief stamp lets the original state colour show through,
+// even during a colour transition. One texture for every hue and angle.
+let relief;
+export function shadeOrb(ctx, x, y, radius, angle) {
+  if (radius < 2.4 || typeof document === 'undefined') return;
+  if (!relief) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 80;
+    const g = c.getContext('2d');
+    if (!g) return;
+    const ramp = g.createRadialGradient(61, 40, 0, 56, 40, 57);
+    ramp.addColorStop(0, '#ffffffee');
+    ramp.addColorStop(.19, '#ffffff54');
+    ramp.addColorStop(.42, '#ffffff00');
+    ramp.addColorStop(.68, '#0b0b233d');
+    ramp.addColorStop(.87, '#070819a6');
+    ramp.addColorStop(1, '#1827467a');
+    g.fillStyle = ramp; g.beginPath(); g.arc(40, 40, 39, 0, TAU); g.fill();
+    g.strokeStyle = '#fffbe697'; g.lineWidth = 2;
+    g.beginPath(); g.arc(40, 40, 38, -.96, .96); g.stroke();
+    relief = c;
+  }
+  ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
+  ctx.drawImage(relief, -radius, -radius, radius * 2, radius * 2);
+  ctx.restore();
+}
+
+// Depth on large rings only. Two batched strokes, no per-segment gradients.
+// Small orbits and point-only previews retain the original single path.
+export function strokeOrbit(ctx, it) {
+  const pts = it.orbitPts, depth = it.centerDepth;
+  const split = depth > 0 && depth < 950 && pts.length > 8;
+  if (split) ctx.save();
+  for (let pass = 0; pass < (split ? 2 : 1); pass++) {
+    if (split) ctx.globalAlpha = pass ? 1 : 1 - .61 * clamp((950 - depth) / 630, 0, 1);
+    ctx.beginPath();
+    let connected = false;
+    for (let i = 1; i < pts.length; i++) {
+      const p = pts[i - 1], q = pts[i];
+      if (split && ((p.z + q.z < 2 * depth) !== !!pass)) { connected = false; continue; }
+      if (!connected) ctx.moveTo(p.x, p.y);
+      ctx.lineTo(q.x, q.y); connected = true;
+    }
+    ctx.stroke();
+  }
+  if (split) ctx.restore();
+}
+
 /** 辉光 sprite 缓存（**每个皮肤实例独立**——杜绝跨皮肤串色，design D6）。
     返回 {sprite, draw, wash}：draw = lighter 加色（深空系），wash = source-over 低 α
     （纸面/水彩系，MUST NOT 用 lighter，design D8）。 */

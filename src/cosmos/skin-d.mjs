@@ -32,7 +32,8 @@
 const TAU = Math.PI * 2;
 
 /* 共享低开销尘埃原语（add-cosmos-render-budget D2）：缓存 sprite + 分色分组。 */
-import { makeDustSprite, dustBatchDraw, patDotDraw } from './skin-kit.mjs';
+import { makeDustSprite, dustBatchDraw, patDotDraw, shadeOrb, strokeOrbit } from './skin-kit.mjs';
+import { drawPlate } from './skins/plates.mjs';
 
 function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
 function lerp(a, b, t) { return a + (b - a) * t; }
@@ -217,8 +218,7 @@ export function createSkinDeepspace() {
     dustColors: ['#5a6ea0', '#7a6ea0'],
 
     background: function (ctx, view) {
-      ctx.fillStyle = '#070812';
-      ctx.fillRect(0, 0, view.W, view.H);
+      drawPlate(ctx, view, 'deepspace');
       // 银河带(加色混合, 密度即亮度)
       if (view.band) {
         ctx.save();
@@ -240,7 +240,7 @@ export function createSkinDeepspace() {
         const s = bs[j];
         if (s.a < 0.03) continue;
         const c = this.bgStarColor(s.m);
-        const size2 = 0.7 + s.m * 1.4;
+        const size2 = (0.7 + s.m * 1.4) * (s.depth ?? 1);
         if (s.m > 0.9) drawGlow(ctx, c, s.x, s.y, 3.6, s.a * 0.8);
         ctx.globalAlpha = s.a;
         ctx.fillStyle = c;
@@ -299,9 +299,7 @@ export function createSkinDeepspace() {
         ctx.strokeStyle = 'rgba(255,214,150,' + ((0.20 + 0.42 * relK) * it.alpha).toFixed(3) + ')';
         ctx.lineWidth = 1 + 0.8 * relK;
         ctx.setLineDash([4, 6]);
-        ctx.beginPath();
-        it.orbitPts.forEach(function (p, i) { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
-        ctx.stroke();
+        strokeOrbit(ctx, it);
         ctx.setLineDash([]);
         return;
       }
@@ -402,6 +400,7 @@ export function createSkinDeepspace() {
         ctx.globalAlpha = al;
         ctx.fillStyle = c2;
         ctx.beginPath(); ctx.arc(it.x, it.y, Math.max(1.6, it.r * 0.55), 0, TAU); ctx.fill();
+        shadeOrb(ctx, it.x, it.y, it.r * .55, it.sunAngle ?? view.sky?.light ?? -2.4);
         // 双重准星环
         ctx.strokeStyle = hexA(c2, 0.4 * al);
         ctx.lineWidth = 1;

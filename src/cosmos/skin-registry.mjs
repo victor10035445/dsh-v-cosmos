@@ -2,7 +2,7 @@
  * Cosmos 皮肤注册层（add-cosmos-skin-themes 1.1/1.2/1.5 / design D1、D3、D4）。
  *
  * 三条公共面：
- *  - `COSMOS_SKINS` 有序清单（12 套，顺序即设置页卡片顺序）+ `COSMOS_SKIN_IDS` 派生枚举；
+ *  - `COSMOS_SKINS` 有序清单（经典系列在前）+ `COSMOS_SKIN_IDS` 派生枚举；
  *  - `createSkin(id)` 工厂：未知/非法 id **回落默认**（MUST NOT 抛错），实例按 id 缓存
  *    （切换免重建绘制资源；glow sprite 缓存随实例，天然按皮肤隔离——design D6）；
  *  - `applySkinTokens(rootEl, skin)`：HUD 令牌 + `data-cos-mode` + `data-cos-progress`
@@ -35,6 +35,7 @@ import { createSkinLotus } from "./skins/skin-lotus.mjs";
 import { createSkinMigration } from "./skins/skin-migration.mjs";
 import { createSkinCircuit } from "./skins/skin-circuit.mjs";
 import { createSkinFermata } from "./skins/skin-fermata.mjs";
+import { COLLECTION } from "./skins/collection.mjs";
 
 /** 默认皮肤（design D2：rosepine 是产品默认；deepspace 保留为回归基线）。 */
 export const COSMOS_DEFAULT_SKIN = "rosepine";
@@ -98,26 +99,28 @@ function mixHex(h1, h2, k) {
 function deriveHud(base, palette) {
   const light = base.mode === "light";
   const accent = base.accent;
-  const ink = light ? "#33322e" : mixHex("#ffffff", accent, 0.12);
+  const ink = light ? mixHex(accent, "#11171c", .54) : mixHex("#ffffff", accent, 0.12);
+  const panel = mixHex(base.bg, "#ffffff", light ? .38 : .035);
+  const card = mixHex(panel, accent, light ? .035 : .047);
   const hud = {
     "--cos-bg": base.bg,
     "--cos-ink": ink,
-    "--cos-ink-dim": rgba(ink, 0.55),
+    "--cos-ink-dim": rgba(ink, light ? .76 : .69),
     "--cos-accent-ink": light ? accent : mixHex(accent, "#ffffff", 0.38),
-    "--cos-title-ink": light ? "#1f1e1a" : mixHex(accent, "#ffffff", 0.72),
+    "--cos-title-ink": light ? ink : mixHex(accent, "#ffffff", 0.79),
     "--cos-accent": accent,
-    "--cos-glow": rgba(accent, light ? 0.18 : 0.55),
-    "--cos-line": rgba(accent, light ? 0.28 : 0.35),
+    "--cos-glow": rgba(accent, light ? 0.12 : 0.31),
+    "--cos-line": rgba(accent, light ? 0.24 : 0.27),
     "--cos-line-strong": accent,
     "--cos-hover": rgba(accent, light ? 0.08 : 0.12),
-    "--cos-panel": light ? "rgba(250,247,240,.92)" : rgba(base.bg, 0.88),
-    "--cos-panel-soft": light ? "rgba(248,244,235,.86)" : rgba(base.bg, 0.62),
-    "--cos-panel-strong": light ? "rgba(251,248,241,.97)" : rgba(base.bg, 0.94),
-    "--cos-glass": light ? "rgba(250,247,240,.88)" : rgba(base.bg, 0.72),
-    "--cos-chip-bg": light ? "rgba(246,241,230,.72)" : rgba(base.bg, 0.45),
-    "--cos-card-bg": light ? "rgba(251,248,241,.9)" : rgba(base.bg, 0.55),
-    "--cos-scan": light ? "transparent" : rgba(mixHex(accent, "#ffffff", 0.5), 0.02),
-    "--cos-shadow": light ? "0 2px 10px rgba(70,60,40,.14)" : "none",
+    "--cos-panel": rgba(panel, .93),
+    "--cos-panel-soft": rgba(base.bg, light ? .89 : .81),
+    "--cos-panel-strong": rgba(panel, .98),
+    "--cos-glass": rgba(panel, light ? .91 : .82),
+    "--cos-chip-bg": rgba(base.bg, light ? .84 : .69),
+    "--cos-card-bg": rgba(card, light ? .91 : .78),
+    "--cos-scan": light ? "transparent" : rgba(accent, .009),
+    "--cos-shadow": light ? "0 3px 12px " + rgba(ink, .12) : "0 6px 22px rgba(0,0,0,.21)",
     "--cos-lc-created": palette.prop.created,
     "--cos-lc-reviewed": palette.prop.reviewed,
     "--cos-lc-executed": palette.prop.executed,
@@ -204,7 +207,7 @@ const SKIN_SPECS = [
   {
     id: "deepspace",
     name: "深空银河",
-    ref: "现风格 D（视觉回归基线）",
+    ref: "午夜靛蓝 · 暖金星尘",
     mode: "dark",
     base: { bg: "#070812", accent: "#ffd28a", mode: "dark" },
     progressShape: "segment",
@@ -213,7 +216,7 @@ const SKIN_SPECS = [
   {
     id: "rosepine",
     name: "星图玫瑰松",
-    ref: "Rosé Pine 官方色板（与现基线血缘最近）",
+    ref: "烟紫星云 · 松绿与琥珀",
     mode: "dark",
     base: { bg: "#191724", accent: "#f6c177", mode: "dark" },
     progressShape: "segment",
@@ -222,7 +225,7 @@ const SKIN_SPECS = [
   {
     id: "fidenza",
     name: "费登莎暖矿",
-    ref: "Tyler Hobbs 方法论（纸面透明星空）",
+    ref: "矿物晕染 · 纤维纸上的版画",
     mode: "light",
     base: { bg: "#f4efe4", accent: "#33322e", mode: "light" },
     progressShape: "segment",
@@ -308,7 +311,8 @@ const SKIN_SPECS = [
     base: { bg: "#0b0a09", accent: "#e8c874", mode: "dark" },
     progressShape: "ring",
     create: createSkinFermata
-  }
+  },
+  ...COLLECTION
 ];
 
 /** 注册表项（实例 + 令牌表在模块初始化时一次备齐；皮肤构造期零 DOM 副作用）。 */
@@ -326,6 +330,7 @@ export const COSMOS_SKINS = Object.freeze(SKIN_SPECS.map(function (spec) {
     id: spec.id,
     name: spec.name,
     ref: spec.ref,
+    collection: !!spec.collection,
     mode: spec.mode,
     base: Object.freeze({ ...spec.base }),
     hud: spec.id === "deepspace" ? DEEPSPACE_HUD : deriveHud(spec.base, instance.palette),
@@ -376,6 +381,7 @@ export function skinCardOf(entry) {
     ref: entry.ref,
     mode: entry.mode,
     isDefault: entry.id === COSMOS_DEFAULT_SKIN,
+    collection: entry.collection,
     swatches: [
       hud["--cos-bg"],
       hud["--cos-accent"],

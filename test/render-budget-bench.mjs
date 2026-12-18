@@ -3,8 +3,7 @@
  *
  * 两种口径：
  *  - **引擎帧成本**：40 星座 × archives=10（每星座 520 粒、总 20800 粒）+ 每星座 1 行星，
- *    在无头 Canvas2D 桩上跑帧循环（皮肤 background/drawBody 为 no-op，隔离引擎侧成本：
- *    投影 + 条目装配 + 场景更新）。对比改造前引擎（可选基线树）与当前引擎；
+ *    在无头 Canvas2D 桩上跑帧循环（含空间大气投影；另测真实皮肤 JS 绘制路径）。
  *  - **皮肤尘埃绘制成本**：4000 粒尘埃条目 × 200 次 drawBody（隔离皮肤侧成本：
  *    旧逐粒 arc/fillRect vs 新共享 sprite 原语）。注意无头桩只测 JS 侧开销，
  *    Canvas2D 真实光栅化成本需真机核对（本脚本不承诺 GPU/光栅化数值）。
@@ -135,11 +134,11 @@ function pct(sorted, p) {
 function fmt(v, digits = 2) { return v.toFixed(digits); }
 
 /* ── 引擎帧成本 ── */
-async function benchEngine(moduleUrl, label) {
+async function benchEngine(moduleUrl, label, style = noopStyle()) {
   const mod = await import(moduleUrl);
   rafQ.length = 0;
   clock = 0;
-  const engine = mod.createCosmosEngine({ container: stubEl("div"), style: noopStyle() });
+  const engine = mod.createCosmosEngine({ container: stubEl("div"), style, skinMode: style.skin === 'celadon' ? 'light' : 'dark' });
   engine.setScene(bigScene(), "rebuild");
   engine.start();
   for (let i = 0; i < 40; i++) { stepOnce(16); await new Promise((r) => setImmediate(r)); } // 预热
@@ -218,6 +217,12 @@ if (rows.length === 2) {
 }
 
 console.log("");
+console.log('== 空间背景 + 皮肤 + 场景 JS（同一夹具，非 GPU 光栅化）==');
+const { resolvedSkinEntry } = await import(new URL('skin-registry.mjs', HERE).href);
+for (const id of ['rosepine', 'aurora', 'orrery', 'celadon', 'garnet']) {
+  const row = await benchEngine(currentEngine, id, resolvedSkinEntry(id).instance);
+  console.log(`  ${id.padEnd(10)} avg ${fmt(row.avg)}ms  p95 ${fmt(row.p95)}ms`);
+}
 console.log("== 皮肤尘埃绘制成本（4000 粒 × 200 次 drawBody；无头桩只测 JS 侧）==");
 const pts = dustPts();
 const afterSkins = [];

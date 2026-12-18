@@ -1768,8 +1768,10 @@ function createCosmosController(ctx, notifyToast, channels) {
       /* 冷启动按已持久化皮肤构造（3.2）：MUST NOT 先默认后切（首帧闪跳）。HUD 令牌由
          整页 `useLayoutEffect` 与引擎构造同提交内先行下发（首帧同气）。 */
       const settings = loadCosmosSettings();
+      const pendingSkin = cosmosSkinStore.getSnapshot();
+      if (pendingSkin.unsaved) settings.skin = pendingSkin.skin;
       const skin = createSkin(settings.skin);
-      cosmosSkinStore.set({ skin: skin.skin });
+      if (!pendingSkin.unsaved) cosmosSkinStore.set({ skin: skin.skin });
       engine = createCosmosEngine({
         container,
         style: skin,
@@ -4768,8 +4770,10 @@ function activeSkinPalette() {
 
 /** 皮肤切换（唯一写者链路）：持久化 → store → 已打开引擎热切。 */
 function applySkinSelection(id) {
-  const merged = saveCosmosSettings({ skin: id });
-  cosmosSkinStore.set({ skin: merged.skin });
+  let unsaved = false;
+  const merged = saveCosmosSettings({ skin: id }, () => { unsaved = true; });
+  if (unsaved) cosmosSkinStore.set({ skin: merged.skin, unsaved: true });
+  else cosmosSkinStore.set({ skin: merged.skin });
   return merged.skin;
 }
 
@@ -8194,6 +8198,20 @@ ${ENGINE_CSS}
   opacity:0;transition:opacity .15s;pointer-events:none}
 .dsh-cosmos-toast[data-show=true]{opacity:1}
 .dsh-cosmos-toast[data-error=true]{color:#ff9f9f;border-color:rgba(255,120,120,.6)}
+/* Keep the moving labels light: no backdrop filters or additional animated layers. */
+.cos-page :is(.cos-card,.dsh-cosmos-panel,.dsh-cosmos-sessions,.dsh-cosmos-queue){
+  background-image:linear-gradient(148deg,rgb(var(--cos-accent-rgb) / .067),transparent 38%);
+  box-shadow:var(--cos-shadow);font-variant-numeric:tabular-nums}
+.cos-page :is(.dsh-cosmos-panel-head,.dsh-cosmos-sessions-head,.dsh-cosmos-queue-head){
+  background:linear-gradient(90deg,rgb(var(--cos-accent-rgb) / .075),transparent)}
+.cos-page :is(.dsh-cosmos-panel-card,.dsh-cosmos-session-row,.dsh-cosmos-queue-row){border-radius:3px}
+:where(.cos-page) .cos-chip{border-style:solid;border-radius:4px;border-color:var(--cos-line)}
+.cos-page .cos-chip b{color:var(--cos-title-ink);text-shadow:none;letter-spacing:.055em}
+.cos-page .cos-chip span:not(.cos-chip-life),.cos-page .cd-grid span{opacity:.76}
+.cos-page .cos-slab{text-shadow:0 1px 3px var(--cos-bg);color:var(--cos-ink)}
+.cos-page .dsh-cosmos-panel-group-title{color:var(--cos-accent-ink)}
+.cos-page[data-cos-mode="light"] .cos-chip b{font-family:Georgia,"Songti SC",SimSun,serif}
+.cos-page[data-cos-mode="light"] .cos-slab{text-shadow:0 0 3px var(--cos-bg)}
 /* ── light 模式（纸面皮肤 fidenza；add-cosmos-skin-themes D3/3.1）：纸底卡 + 墨描边 +
       柔影（--cos-shadow），扫描线强制关闭。差异一律由 CSS 分支吸收，MUST NOT 在 JS
       里逐规则改写样式。 ── */
@@ -9768,7 +9786,12 @@ const DICT = {
     "cosmos.settings.constButtonNewSessionFixed": "「新增会话」固定为必选项（不接受非 true 值）",
     "cosmos.settings.constButtonPrependRejected": "星座动作按钮不支持「提示词在前」（无 @提案引用，没有先后语义）",
     "cosmos.settings.tooManyConstButtons": "按钮数量超过上限（32）",
-    "cosmos.settings.skinsHint": "点选即生效：已打开的 Cosmos 整页立即换装（canvas 天体与 HUD 镀铬同气），偏好随即持久化，下次打开仍是它。",
+    "cosmos.settings.skinsHint": "悬停或用键盘聚焦可预览极光与暗日的动态效果。点选即应用并保存。",
+    "cosmos.settings.skinCollection": "艺术系列",
+    "cosmos.settings.skinClassic": "经典系列",
+    "cosmos.settings.skinCurrent": "当前皮肤：",
+    "cosmos.settings.skinUnsaved": "已应用，但无法保存到本机。请检查浏览器存储权限后重新选择。",
+    "cosmos.settings.skinError": "换肤时出错，请重试。",
     "cosmos.settings.skinsAria": "皮肤",
     "cosmos.settings.skinsDefault": "默认",
     "cosmos.settings.skinsDark": "暗色",
@@ -9831,11 +9854,11 @@ const DICT = {
     "cosmos.settings.shortcutsNotApplied": "快捷键未生效：插件整页控制器缺失，请重试或刷新页面后重新设置。",
     "cosmos.settings.shortcutsCount": "全局快捷键：",
     "cosmos.skin.deepspace.name": "深空银河",
-    "cosmos.skin.deepspace.ref": "现风格 D（视觉回归基线）",
+    "cosmos.skin.deepspace.ref": "午夜靛蓝 · 暖金星尘",
     "cosmos.skin.rosepine.name": "星图玫瑰松",
-    "cosmos.skin.rosepine.ref": "Rosé Pine 官方色板（与现基线血缘最近）",
+    "cosmos.skin.rosepine.ref": "烟紫星云 · 松绿与琥珀",
     "cosmos.skin.fidenza.name": "费登莎暖矿",
-    "cosmos.skin.fidenza.ref": "Tyler Hobbs 方法论（纸面透明星空）",
+    "cosmos.skin.fidenza.ref": "矿物晕染 · 纤维纸上的版画",
     "cosmos.skin.linear.name": "Linear 靛紫",
     "cosmos.skin.linear.ref": "Linear.app 设计语言",
     "cosmos.skin.obsidian.name": "知识星图",
@@ -9853,7 +9876,15 @@ const DICT = {
     "cosmos.skin.circuit.name": "覆铜星板",
     "cosmos.skin.circuit.ref": "PCB（芯片/信号脉冲）",
     "cosmos.skin.fermata.name": "总谱延音",
-    "cosmos.skin.fermata.ref": "音乐总谱（音符/fermata）"
+    "cosmos.skin.fermata.ref": "音乐总谱（音符/fermata）",
+    "cosmos.skin.aurora.name": "极光织幕",
+    "cosmos.skin.aurora.ref": "流光帷幕 · 冰晶星芒",
+    "cosmos.skin.orrery.name": "日蚀黄铜仪",
+    "cosmos.skin.orrery.ref": "暗日视界 · 熔金吸积盘",
+    "cosmos.skin.celadon.name": "青瓷远山",
+    "cosmos.skin.celadon.ref": "青釉叠嶂 · 釉下梅花",
+    "cosmos.skin.garnet.name": "石榴花窗",
+    "cosmos.skin.garnet.ref": "玫瑰花窗 · 切面宝石"
   },
   en: {
     "cosmos.seat": "Cosmos",
@@ -10247,7 +10278,12 @@ const DICT = {
     "cosmos.settings.constButtonNewSessionFixed": "\"New session\" is fixed (non-true values are rejected)",
     "cosmos.settings.constButtonPrependRejected": "Constellation buttons do not support \"prompt first\" (no @reference, so no ordering)",
     "cosmos.settings.tooManyConstButtons": "Too many buttons (limit 32)",
-    "cosmos.settings.skinsHint": "Click to apply instantly: an open Cosmos page repaints at once (canvas bodies and HUD chrome together) and the preference is persisted for the next visit.",
+    "cosmos.settings.skinsHint": "Hover or focus Aurora silk or Eclipse orrery to preview motion. Select to apply and save.",
+    "cosmos.settings.skinCollection": "Art collection",
+    "cosmos.settings.skinClassic": "Classics",
+    "cosmos.settings.skinCurrent": "Current skin: ",
+    "cosmos.settings.skinUnsaved": "Applied but not saved. Check browser storage permissions and select again.",
+    "cosmos.settings.skinError": "Could not switch skins. Try again.",
     "cosmos.settings.skinsAria": "Skins",
     "cosmos.settings.skinsDefault": "Default",
     "cosmos.settings.skinsDark": "Dark",
@@ -10310,11 +10346,11 @@ const DICT = {
     "cosmos.settings.shortcutsNotApplied": "Shortcut change did not apply: the plugin page controller is missing. Retry, or reload the page and set it again.",
     "cosmos.settings.shortcutsCount": "Global shortcuts: ",
     "cosmos.skin.deepspace.name": "Deep Space",
-    "cosmos.skin.deepspace.ref": "Current style D (visual regression baseline)",
+    "cosmos.skin.deepspace.ref": "Midnight indigo · Gold dust",
     "cosmos.skin.rosepine.name": "Rosé Pine",
-    "cosmos.skin.rosepine.ref": "Official Rosé Pine palette (closest to the current baseline)",
+    "cosmos.skin.rosepine.ref": "Smoky violet · Pine and amber",
     "cosmos.skin.fidenza.name": "Fidenza Warm Mineral",
-    "cosmos.skin.fidenza.ref": "Tyler Hobbs methodology (transparent starry sky on paper)",
+    "cosmos.skin.fidenza.ref": "Mineral wash · Engraved paper",
     "cosmos.skin.linear.name": "Linear Indigo",
     "cosmos.skin.linear.ref": "Linear.app design language",
     "cosmos.skin.obsidian.name": "Obsidian Graph",
@@ -10332,6 +10368,14 @@ const DICT = {
     "cosmos.skin.circuit.name": "Copper Board",
     "cosmos.skin.circuit.ref": "PCB (chips / signal pulses)",
     "cosmos.skin.fermata.name": "Fermata Score",
-    "cosmos.skin.fermata.ref": "Music score (notes / fermata)"
+    "cosmos.skin.fermata.ref": "Music score (notes / fermata)",
+    "cosmos.skin.aurora.name": "Aurora silk",
+    "cosmos.skin.aurora.ref": "Flowing veils · Ice crystals",
+    "cosmos.skin.orrery.name": "Eclipse orrery",
+    "cosmos.skin.orrery.ref": "Dark sun · Molten accretion disk",
+    "cosmos.skin.celadon.name": "Celadon peaks",
+    "cosmos.skin.celadon.ref": "Glazed ridges · Plum blossoms",
+    "cosmos.skin.garnet.name": "Garnet window",
+    "cosmos.skin.garnet.ref": "Stained glass · Faceted jewels"
   }
 };

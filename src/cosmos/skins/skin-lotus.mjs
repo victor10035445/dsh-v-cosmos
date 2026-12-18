@@ -34,6 +34,8 @@ import {
   dustBornK, satBornKOf, createVesselGuard, vesselAnchor,
   makeDustSprite, dustBatchDraw, patDotDraw
 } from '../skin-kit.mjs';
+import { drawPlate } from './plates.mjs';
+import { strokeOrbit } from '../skin-kit.mjs';
 
 /* 荷塘色谱（demo 血统）：水色冷青 = 已创建冷亮域（demo draft 的藕荷粉属暖域，按「皮肤语义
    契约」改用荷塘水色；粉调由落英/花瓣绘制承担，不占生命周期编码）· 莲蕊金 = demo complete ·
@@ -456,32 +458,24 @@ export function createSkinLotus() {
     dustColors: DUST,
 
     background(ctx, view) {
-      const g = ctx.createLinearGradient(0, 0, 0, view.H);
-      g.addColorStop(0, '#0e1d22');
-      g.addColorStop(0.55, '#0a1418');
-      g.addColorStop(1, '#071012');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, view.W, view.H);
+      const horizon = drawPlate(ctx, view, 'lotus');
+      const time = view.sky?.time ?? view.t;
       /* 月晕 + 月盘（月白偏绿的水墨月；缺口用池底夜色抹出） */
-      const mx = view.W * 0.78, my = view.H * 0.16;
-      const mg = ctx.createRadialGradient(mx, my, 0, mx, my, Math.max(view.W, view.H) * 0.4);
-      mg.addColorStop(0, 'rgba(216,236,220,0.13)');
-      mg.addColorStop(0.25, 'rgba(216,236,220,0.05)');
-      mg.addColorStop(1, 'rgba(216,236,220,0)');
-      ctx.fillStyle = mg;
-      ctx.fillRect(0, 0, view.W, view.H);
+      const mx = horizon ? horizon.x + horizon.w * .78 : view.W * .78;
+      const my = horizon ? horizon.y + horizon.h * .16 : view.H * .16;
+      const moon = Math.min(20, view.H * .095);
       ctx.fillStyle = 'rgba(232,244,236,0.30)';
-      ctx.beginPath(); ctx.arc(mx, my, 20, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(mx, my, moon, 0, TAU); ctx.fill();
       ctx.fillStyle = 'rgba(7,16,18,0.35)';
-      ctx.beginPath(); ctx.arc(mx + 6, my - 4, 17, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(mx + moon * .3, my - moon * .2, moon * .85, 0, TAU); ctx.fill();
       /* 水痕（横向波纹，周期由 t 驱动；极低对比） */
       ctx.strokeStyle = 'rgba(159,200,184,0.05)';
       ctx.lineWidth = 1;
       for (let w = 0; w < 4; w++) {
-        const wy = view.H * (0.3 + 0.14 * w);
+        const wy = view.H * (0.3 + 0.14 * w + (view.sky?.y || 0) * (.04 + w * .025));
         ctx.beginPath();
         for (let x = 0; x <= view.W; x += 24) {
-          const yy = wy + Math.sin(x * 0.012 + w * 2.2 + view.t * 0.14) * 2.4;
+          const yy = wy + Math.sin(x * 0.012 + w * 2.2 + time * 0.14 - (view.sky?.x || 0) * (w + 1)) * (1.5 + w);
           if (x === 0) ctx.moveTo(x, yy); else ctx.lineTo(x, yy);
         }
         ctx.stroke();
@@ -491,7 +485,7 @@ export function createSkinLotus() {
       for (let i = 0; i < bs.length; i++) {
         const s = bs[i];
         if (s.a < 0.06) continue;
-        const tw = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(view.t * 1.6 + s.m * 9));
+        const tw = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(time * 1.6 + s.m * 9));
         ctx.globalAlpha = s.a * tw;
         ctx.fillStyle = starTint(s.m);
         ctx.fillRect(s.x - 0.7, s.y - 0.7, 1.4, 1.4);
@@ -549,9 +543,7 @@ export function createSkinLotus() {
         ctx.strokeStyle = hexA(MOON, 0.09 * it.alpha);
         ctx.lineWidth = 1;
         ctx.setLineDash([3, 7]);
-        ctx.beginPath();
-        it.orbitPts.forEach(function (p, i) { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
-        ctx.stroke();
+        strokeOrbit(ctx, it);
         ctx.setLineDash([]);
         return;
       }

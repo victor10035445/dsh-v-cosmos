@@ -13,15 +13,15 @@
  * `it.data.lifecycle`（非 status）、`seg.a/seg.b`（非数组）、`it.birth/it.fx/it.bornK`。
  * 皮肤的差异全部来自 `cfg`（色板 + 气质参数），因此三套配置型皮肤 = 三份 cfg。
  *
- * 纸面模式（fidenza）不走本工厂——水彩/版画语言需要独立 background/drawBody（D8：
- * MUST NOT 用 lighter 加色）。
+ * 典藏系列用 glyph 回调复用全部状态分支。浅色釉面统一改走 wash 和 source-over。
  */
 
 import {
   TAU, clamp, lerp, easeOutK, mix, hexA, dimColor, hashSeed, hashRand,
   makeGlowCache, trailStroke, sessColor, mixFade, viewKOf, birthAlphaOf, segAlphaOf,
-  dustBornK, satBornKOf, makeDustSprite, dustBatchDraw, patDotDraw
+  dustBornK, satBornKOf, makeDustSprite, dustBatchDraw, patDotDraw, shadeOrb, strokeOrbit
 } from '../skin-kit.mjs';
+import { drawPlate } from './plates.mjs';
 
 function resolveBgStars(cfg) {
   if (typeof cfg.bgStars === 'function') return cfg.bgStars;
@@ -48,10 +48,10 @@ export function createGalaxySkin(cfg) {
   const orbit = cfg.orbit || { dash: [4, 6], alpha: 0.20, off: false };
   const meteor = cfg.meteor || { trail: '#ffe9cf', head: '#fff3e0' };
   const bg = cfg.bg || { mode: 'flat', base: '#0b0d12' };
-  let grad = null, gradKey = '';
-  let vig = null, vigKey = '';
+  const composite = cfg.light ? 'source-over' : 'lighter';
+  const illuminate = cfg.light ? glow.wash : glow.draw;
 
-  function drawGlow(ctx, hex, x, y, R, a) { glow.draw(ctx, hex, x, y, R, a * glowK); }
+  function drawGlow(ctx, hex, x, y, R, a) { illuminate(ctx, hex, x, y, R, a * glowK); }
 
   /* ── act 热度耀斑（颜色不承担执行语义；风格 D 之外按皮肤气质选形） ── */
   function heatFlare(ctx, c, x, y, r, act, al, t) {
@@ -94,7 +94,8 @@ export function createGalaxySkin(cfg) {
     drawGlow(ctx, c, x, y, Math.min(r * 5.4, 70), al * (0.5 + act * 0.2));
     ctx.globalAlpha = al;
     ctx.fillStyle = c;
-    ctx.beginPath(); ctx.arc(x, y, Math.max(1.4, r * 0.5), 0, TAU); ctx.fill();
+    if (cfg.star && r >= 3) cfg.star(ctx, x, y, r, c);
+    else { ctx.beginPath(); ctx.arc(x, y, Math.max(1.4, r * 0.5), 0, TAU); ctx.fill(); }
     if (act > 0) {
       ctx.fillStyle = cfg.hotCore === false ? hexA(c, 0.9) : 'rgba(255,255,255,0.95)';
       ctx.beginPath(); ctx.arc(x, y, Math.max(0.8, r * 0.26), 0, TAU); ctx.fill();
@@ -227,23 +228,10 @@ export function createGalaxySkin(cfg) {
     dustColors: cfg.dust,
 
     background(ctx, view) {
-      if (bg.mode === 'gradient') {
-        const key = view.W + 'x' + view.H;
-        if (gradKey !== key || !grad) {
-          grad = ctx.createRadialGradient(view.W / 2, view.H / 2, 0, view.W / 2, view.H / 2, Math.max(view.W, view.H) * 0.75);
-          grad.addColorStop(0, bg.stops[0]);
-          grad.addColorStop(0.6, bg.stops[1]);
-          grad.addColorStop(1, bg.stops[2]);
-          gradKey = key;
-        }
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, view.W, view.H);
-      } else {
-        ctx.fillStyle = bg.base;
-        ctx.fillRect(0, 0, view.W, view.H);
-        if (bg.mode === 'band' && view.band) {
+      drawPlate(ctx, view, cfg.id);
+      if (bg.mode === 'band' && view.band) {
           ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalCompositeOperation = composite;
           const colors = bg.colors || ['#ffffff'];
           for (let i = 0; i < view.band.length; i++) {
             const b = view.band[i];
@@ -254,27 +242,15 @@ export function createGalaxySkin(cfg) {
             ctx.fillRect(b.x - size / 2, b.y - size / 2, size, size);
           }
           ctx.restore();
-        }
-      }
-      if (cfg.vignette) {
-        const vkey = view.W + 'x' + view.H;
-        if (vigKey !== vkey || !vig) {
-          vig = ctx.createRadialGradient(view.W / 2, view.H / 2, 0, view.W / 2, view.H / 2, Math.max(view.W, view.H) * 0.72);
-          vig.addColorStop(0, cfg.vignette[1] || bg.base);
-          vig.addColorStop(1, cfg.vignette[0]);
-          vigKey = vkey;
-        }
-        ctx.fillStyle = vig;
-        ctx.fillRect(0, 0, view.W, view.H);
       }
       const bs = view.bgStars;
       for (let j = 0; j < bs.length; j++) {
         const s = bs[j];
         if (s.a < 0.03) continue;
         const c = bgStarColor(s.m);
-        const size2 = 0.7 + s.m * 1.3;
+        const size2 = (0.7 + s.m * 1.3) * (s.depth ?? 1);
         if (s.m > 0.9) drawGlow(ctx, c, s.x, s.y, 3.6, s.a * 0.8);
-        ctx.globalAlpha = s.a;
+        ctx.globalAlpha = s.a * (cfg.light ? .43 : .87);
         ctx.fillStyle = c;
         ctx.fillRect(s.x - size2 / 2, s.y - size2 / 2, size2, size2);
       }
@@ -288,7 +264,7 @@ export function createGalaxySkin(cfg) {
         /* 星云尘埃：共享低开销原语（缓存 dot sprite + 分色分组 + born 坡道 0.8s）。
            深空系皮肤走 lighter 加色（合成模式显式声明在原语调用上，light 皮肤禁用）。 */
         dustBatchDraw(dustBrush, ctx, it.pts, cfg.dust, t, {
-          composite: 'lighter',
+          composite,
           alphaK: 0.5 * dustAlpha,
           radiusK: 0.42,
           minR: 0.6
@@ -323,9 +299,7 @@ export function createGalaxySkin(cfg) {
         ctx.strokeStyle = hexA(lineColor, (orbit.alpha * it.alpha).toFixed(3));
         ctx.lineWidth = 1;
         ctx.setLineDash(orbit.dash || []);
-        ctx.beginPath();
-        it.orbitPts.forEach(function (p, i) { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
-        ctx.stroke();
+        strokeOrbit(ctx, it);
         ctx.setLineDash([]);
         return;
       }
@@ -383,7 +357,12 @@ export function createGalaxySkin(cfg) {
         trailStroke(ctx, it.trail, c2, 0.3, 0.5, 1.3, al);
         ctx.globalAlpha = al;
         ctx.fillStyle = c2;
-        ctx.beginPath(); ctx.arc(it.x, it.y, Math.max(1.6, it.r * 0.55), 0, TAU); ctx.fill();
+        const sun = it.sunAngle ?? view.sky?.light ?? -2.4;
+        if (cfg.planet && it.r >= 3) cfg.planet(ctx, it.x, it.y, it.r, c2, sun);
+        else {
+          ctx.beginPath(); ctx.arc(it.x, it.y, Math.max(1.6, it.r * 0.55), 0, TAU); ctx.fill();
+          shadeOrb(ctx, it.x, it.y, it.r * .55, sun);
+        }
         if (cfg.rings === 'double') {
           ctx.strokeStyle = hexA(c2, 0.4 * al);
           ctx.lineWidth = 1;
@@ -459,7 +438,7 @@ export function createGalaxySkin(cfg) {
         trailStroke(ctx, it.trail, c3, 0.5, 0.6, 1.9, it.alpha * bTrail);
         drawGlow(ctx, c3, it.x, it.y, Math.min(it.r * 4.2, 32), it.alpha * bCore * 0.9);
         ctx.globalAlpha = it.alpha * bCore;
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = cfg.light ? c3 : '#ffffff';
         ctx.beginPath(); ctx.arc(it.x, it.y, Math.max(1.4, it.r * 0.45), 0, TAU); ctx.fill();
         ctx.strokeStyle = hexA(c3, 0.45 * it.alpha * bCore);
         ctx.lineWidth = 1;
@@ -475,7 +454,7 @@ export function createGalaxySkin(cfg) {
 
       if (it.kind === 'wsghost') {
         ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalCompositeOperation = composite;
         it.dust.forEach(function (p) {
           ctx.globalAlpha = clamp(p.a * 0.5, 0, 1);
           ctx.fillStyle = cfg.dust[p.hue < 0.5 ? 0 : 1];
@@ -506,7 +485,7 @@ export function createGalaxySkin(cfg) {
           ctx.beginPath(); ctx.arc(it.x, it.y, Math.max(0.8, base * 0.4 * (1 - pk)), 0, TAU); ctx.fill();
           ctx.globalAlpha = 1;
           ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalCompositeOperation = composite;
           for (let i = 0; i < 6; i++) {
             const ang = hashRand(seed + i * 7.3) * TAU;
             const d = base * (0.5 + hashRand(seed + i * 3.1) * 1.2) * easeOutK(pk);
@@ -535,7 +514,7 @@ export function createGalaxySkin(cfg) {
           ctx.beginPath(); ctx.arc(it.x, it.y, Math.max(0.8, base * 0.36 * (1 - pk)), 0, TAU); ctx.fill();
           ctx.globalAlpha = 1;
           ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalCompositeOperation = composite;
           for (let i = 0; i < 5; i++) {
             const ang = hashRand(seed + i * 7.3) * TAU;
             const d = base * (0.6 + hashRand(seed + i * 3.1) * 1.4) * easeOutK(pk);
@@ -590,7 +569,7 @@ export function createGalaxySkin(cfg) {
         if (el >= 0.9) {
           const ck = clamp((el - 0.9) / Math.max(0.01, n.dur - 0.9), 0, 1);
           ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalCompositeOperation = composite;
           for (let i = 0; i < 13; i++) {
             const lag = hashRand(seed + i * 17.9) * 0.25;
             const gk = clamp((ck - lag) / (1 - lag), 0, 1);

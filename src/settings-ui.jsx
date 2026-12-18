@@ -49,6 +49,7 @@ import { PRE_STATES } from "./buttons.mjs";
 import { interpolateTemplate } from "./config-transfer.mjs";
 import { catalogOptions, describeButtonModel, highestEffort } from "./model-catalog.mjs";
 import { COSMOS_DEFAULT_SKIN, COSMOS_SKINS, skinCardOf } from "./cosmos/skin-registry.mjs";
+import { createStudy } from "./cosmos/skin-study.mjs";
 import { COSMOS_LAUNCH_MODES } from "./settings.mjs";
 import {
   SHORTCUT_ALTERNATIVE_OF,
@@ -201,7 +202,7 @@ export const COSMOS_SETTINGS_CSS = `
 .dsh-cosmos-settings{display:flex;flex-direction:column;gap:12px;max-width:760px;color:var(--dsw-alias-label-primary)}
 .dsh-cosmos-settings-heading{margin:0;font-size:18px;font-weight:600}
 .dsh-cosmos-settings-intro{margin:0;font-size:13px;color:var(--dsw-alias-label-tertiary)}
-.dsh-cosmos-settings-tabs{display:flex;align-items:flex-end;gap:22px;margin-top:2px;border-bottom:1px solid var(--dsw-alias-border-l2)}
+.dsh-cosmos-settings-tabs{display:flex;align-items:flex-end;flex-wrap:wrap;gap:2px 22px;margin-top:2px;border-bottom:1px solid var(--dsw-alias-border-l2)}
 .dsh-cosmos-settings-tab{position:relative;padding:7px 1px 9px;border:0;background:0 0;color:var(--dsw-alias-label-tertiary);font:inherit;font-size:13px;line-height:20px;cursor:pointer}
 .dsh-cosmos-settings-tab:hover,.dsh-cosmos-settings-tab[data-active=true]{color:var(--dsw-alias-label-primary)}
 .dsh-cosmos-settings-tab[data-active=true]:after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;border-radius:2px;background:var(--dsw-alias-border-inverted)}
@@ -259,21 +260,25 @@ export const COSMOS_SETTINGS_CSS = `
 /* ── 皮肤页签（add-cosmos-skin-themes 3.4）：卡片网格 + 预览色板条 + 默认徽标/选中态。
       视觉沿用官方 settings 形状（--dsw-alias-* token），不消费 --cos-*（设置页不在
       Cosmos 整页作用域内，令牌不在作用域里继承）。触屏点击目标 ≥44px。 ── */
-.cs-skinGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:8px;margin-top:2px}
-.cs-skinCard{display:flex;flex-direction:column;gap:6px;box-sizing:border-box;min-height:44px;padding:8px 9px;
+.cs-skinGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(194px,100%),1fr));gap:12px;margin-top:2px}
+.cs-skinSection{grid-column:1/-1;font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary);margin-top:6px}
+.cs-skinStudy{width:100%;display:block;aspect-ratio:30/11;height:auto;border-radius:7px}
+.cs-skinCard{display:flex;flex-direction:column;align-items:stretch;gap:5px;min-width:0;box-sizing:border-box;min-height:44px;padding:6px 6px 9px;scroll-margin-top:72px;
   text-align:left;font:inherit;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);
   border:1px solid var(--dsw-alias-border-l2);border-radius:10px;cursor:pointer;outline:none}
 .cs-skinCard:hover{border-color:var(--dsw-alias-border-inverted)}
 .cs-skinCard:focus-visible{outline:2px solid var(--dsw-alias-border-inverted);outline-offset:2px}
 .cs-skinCard[data-selected=true]{border-color:var(--dsw-alias-state-business-primary);box-shadow:inset 0 0 0 1px var(--dsw-alias-state-business-primary)}
-.cs-skinSwatch{display:flex;height:10px;border-radius:4px;overflow:hidden;border:1px solid var(--dsw-alias-border-l2)}
-.cs-skinSwatch i{flex:1 1 0;display:block}
-.cs-skinName{font-size:13px;font-weight:600;line-height:18px}
-.cs-skinRef{font-size:11px;line-height:15px;color:var(--dsw-alias-label-tertiary)}
-.cs-skinMeta{display:flex;align-items:center;gap:6px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}
+.cs-skinSwatch{display:flex;gap:2px;margin-left:auto}
+.cs-skinSwatch i{width:9px;height:9px;display:block;border-radius:50%;box-shadow:inset 0 0 0 1px var(--dsw-alias-border-l2)}
+.cs-skinName{display:flex;align-items:center;gap:5px;margin:3px 4px 0;font-size:13px;font-weight:600;line-height:18px;overflow-wrap:anywhere}
+.cs-skinCheck{margin-left:auto;color:var(--dsw-alias-state-business-primary);font-size:16px}
+.cs-skinRef{margin:0 4px 3px;font-size:12px;line-height:17px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.cs-skinMeta{display:flex;align-items:center;flex-wrap:wrap;margin:auto 4px 0;gap:6px;font-size:11px;line-height:16px;color:var(--dsw-alias-label-secondary)}
 .cs-skinBadge{padding:0 6px;border-radius:999px;background:var(--dsw-alias-interactive-bg-hover-solid);font-size:10px;line-height:16px}
 .cs-skinMode{opacity:.8}
 .cs-skinCount{font-size:12px;line-height:16px;color:var(--dsw-alias-label-secondary)}
+.cs-skinFeedback{position:sticky;top:0;z-index:1;padding:6px 0;background:var(--dsw-alias-bg-base)}
 /* ── 导航页签（add-cosmos-zoom-focus-nav 3.1；add-cosmos-zoom-ruler 3.2 删阈值输入）：
       仅「指针聚焦缩放」开关。即时生效（无草稿-保存）；开关触控目标 ≥44px，label + aria 可达。 ── */
 .cs-nav{display:flex;flex-direction:column;gap:10px;margin-top:2px}
@@ -1775,9 +1780,61 @@ export function CosmosNavPanel(props) {
   );
 }
 
+function SkinStudy({ id }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const entry = COSMOS_SKINS.find(item => item.id === id);
+    const button = el.parentElement;
+    const animated = !!entry?.instance.horizon;
+    const reduced = animated && window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    let paint, observer, frame = 0, time = 2.7, previous = 0, visible = false, disposed = false;
+    const tick = now => {
+      frame = 0;
+      if (disposed || !visible || reduced?.matches || !button.matches(':hover, :focus-visible')) return;
+      if (now - previous >= 50) {
+        time += Math.min(.1, (now - previous) / 1000);
+        previous = now;
+        paint(time);
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    const sync = () => {
+      if (disposed) return;
+      if (visible && !paint) {
+        try { paint = createStudy(el, entry); paint?.(); }
+        catch (error) { paint = null; console.warn('[dsh-v-cosmos] skin study:', id, error); }
+      }
+      if (!animated || !paint) return;
+      if (visible && !reduced?.matches && button.matches(':hover, :focus-visible')) {
+        if (!frame) { previous = performance.now(); frame = requestAnimationFrame(tick); }
+      } else if (frame) { cancelAnimationFrame(frame); frame = 0; }
+    };
+    if (typeof IntersectionObserver === 'function') {
+      observer = new IntersectionObserver(entries => {
+        visible = entries[entries.length - 1].isIntersecting;
+        sync();
+        if (!animated && visible) observer.disconnect();
+      });
+      observer.observe(el);
+    } else { visible = true; sync(); }
+    const events = animated ? ['pointerenter', 'pointerleave', 'focus', 'blur'] : [];
+    for (const event of events) button.addEventListener(event, sync);
+    if (reduced) reduced.addEventListener('change', sync);
+    return () => {
+      disposed = true;
+      observer?.disconnect();
+      for (const event of events) button.removeEventListener(event, sync);
+      if (reduced) reduced.removeEventListener('change', sync);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [id]);
+  return <canvas className="cs-skinStudy" width={480} height={176} ref={ref} aria-hidden="true" />;
+}
+
 /**
- * 「皮肤」标签页（add-cosmos-skin-themes 3.4 / spec「皮肤选择设置页签」）：
- * 12 张卡片网格（预览色板条 5 色 + 名称 + 血统 + 默认徽标 + 选中态），
+ * 「皮肤」标签页：两组卡片共用一个单选组；缩略图由皮肤实例直接绘制。
  * **单选即时生效**（无草稿-保存模式）：点选 → `face.select(id)` → 写持久化偏好 ×
  * 已打开整页热切（canvas + HUD 令牌同帧换装）。键盘：Tab 聚焦 + Enter/Space 选中 +
  * 方向键在网格内移动焦点（radiogroup 语义，与既有设置页交互形态一致）。
@@ -1795,11 +1852,14 @@ export function CosmosSkinPanel(props) {
   const failure = selectFailureOf(healthState);
   const notApplied = failure !== null && failure.face === "skin" ? failure : null;
   const current = state !== null && typeof state === "object" && typeof state.skin === "string" ? state.skin : COSMOS_DEFAULT_SKIN;
-  const cards = COSMOS_SKINS.map(skinCardOf);
+  const cards = COSMOS_SKINS.map(skinCardOf).sort((a, b) => Number(b.collection) - Number(a.collection));
+  const [switchError, setSwitchError] = useState(false);
   const select = (id) => {
     try {
       face?.select?.(id);
+      setSwitchError(false);
     } catch (error) {
+      setSwitchError(true);
       console.error("[dsh-v-cosmos] skin select failed:", error);
     }
   };
@@ -1826,20 +1886,27 @@ export function CosmosSkinPanel(props) {
   }
   return (
     <div className="dsh-cosmos-settings-panel" data-plugin-anchor="dsh-v-cosmos:settings-skins">
-      <div className="cs-hint">{tr(t, "cosmos.settings.skinsHint", "点选即生效：已打开的 Cosmos 整页立即换装（canvas 天体与 HUD 镀铬同气），偏好随即持久化，下次打开仍是它。")}</div>
-      {notApplied !== null ? (
-        <div className="cs-error" role="status" data-failure-code={notApplied.code}>
-          {notAppliedText(t, "cosmos.settings.skinNotApplied", "皮肤选择未生效：插件整页控制器缺失，请重试或刷新页面后重新选择。", notApplied)}
-        </div>
-      ) : null}
+      <div className="cs-hint">{tr(t, "cosmos.settings.skinsHint", "选择皮肤后立即应用并保存。可随时切回经典系列。")}</div>
+      <div className="cs-skinFeedback">
+        <div className="cs-skinCount" role="status">{tr(t, "cosmos.settings.skinCurrent", "当前皮肤：") + tr(t, "cosmos.skin." + current + ".name", cards.find(c => c.id === current)?.name ?? current)}</div>
+        {notApplied !== null ? (
+          <div className="cs-error" role="status" data-failure-code={notApplied.code}>
+            {notAppliedText(t, "cosmos.settings.skinNotApplied", "皮肤选择未生效：插件整页控制器缺失，请重试或刷新页面后重新选择。", notApplied)}
+          </div>
+        ) : switchError ? <div className="cs-error" role="status">{tr(t, 'cosmos.settings.skinError', '换肤时出错，请重试。')}</div>
+          : state?.unsaved ? <div className="cs-error" role="status">{tr(t, 'cosmos.settings.skinUnsaved', '已应用，但无法保存到本机。')}</div> : null}
+      </div>
       <div
         className="cs-skinGrid"
         role="radiogroup"
         aria-label={tr(t, "cosmos.settings.skinsAria", "皮肤")}
       >
-        {cards.map((card) => {
+        {cards.flatMap((card, index) => {
           const selected = card.id === current;
-          return (
+          const section = !index || card.collection !== cards[index - 1].collection;
+          return [section ? <div className="cs-skinSection" key={'group-' + card.id}>
+            {card.collection ? tr(t, 'cosmos.settings.skinCollection', '艺术系列') : tr(t, 'cosmos.settings.skinClassic', '经典系列')}
+          </div> : null,
             <button
               key={card.id}
               type="button"
@@ -1852,22 +1919,22 @@ export function CosmosSkinPanel(props) {
               onClick={() => select(card.id)}
               onKeyDown={moveFocus}
             >
-              <span className="cs-skinSwatch" aria-hidden="true">
-                {card.swatches.map((color, i) => (
-                  <i key={i} style={{ background: color }} />
-                ))}
-              </span>
-              <span className="cs-skinName">{tr(t, "cosmos.skin." + card.id + ".name", card.name)}</span>
+              <SkinStudy id={card.id} />
+              <span className="cs-skinName">{tr(t, "cosmos.skin." + card.id + ".name", card.name)}
+                {selected ? <span aria-hidden="true" className="cs-skinCheck">✓</span> : null}</span>
               <span className="cs-skinRef">{tr(t, "cosmos.skin." + card.id + ".ref", card.ref)}</span>
               <span className="cs-skinMeta">
                 {card.isDefault ? <span className="cs-skinBadge">{tr(t, "cosmos.settings.skinsDefault", "默认")}</span> : null}
                 <span className="cs-skinMode">{card.mode === "light" ? tr(t, "cosmos.settings.skinsLight", "亮色") : tr(t, "cosmos.settings.skinsDark", "暗色")}</span>
+                <span className="cs-skinSwatch" aria-hidden="true">
+                  {card.swatches.map((color, i) => <i key={i} style={{ background: color }} />)}
+                </span>
               </span>
             </button>
-          );
+          ];
         })}
       </div>
-      <div className="cs-skinCount">{tr(t, "cosmos.settings.skinsCountPrefix", "内置皮肤：") + cards.length + " · " + tr(t, "cosmos.settings.skinsInstant", "选中即预览即保存")}</div>
+      <div className="cs-skinCount">{tr(t, "cosmos.settings.skinsCountPrefix", "内置皮肤：") + cards.length}</div>
     </div>
   );
 }

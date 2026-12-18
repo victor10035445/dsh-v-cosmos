@@ -647,6 +647,7 @@ import { SHORTCUT_DEFAULTS, SHORTCUT_FIELDS, isGlobalShortcut, shortcutMatches, 
    引擎只做「面状态机 + 转场编排 + 输入路由」，数据面（works 快照/动作桥）由 client 注入。 */
 import { createWorksFace, worksHitRadiusOf, FACE_FIELD, FACE_MATTER, faceTransitionPlanOf } from "./works-face.mjs";
 import { createWorksFaceUI, WORKS_REASON_TEXT } from "./works-face-ui.mjs";
+import { createAtmosphere } from './atmosphere.mjs';
 
 const TAU = Math.PI * 2;
 
@@ -1228,6 +1229,11 @@ export const NEBULA_ALPHA_SWING = 0.20;
 export const NEBULA_BUDGET = 4000;
 export const NEBULA_DUST_FLOOR = 60;
 export const NEBULA_CULL_MARGIN = 16;
+
+/* 试验开关（用户预览 2026-12-18）：隐藏「归档星云」——置 true 时渲染循环跳过全部
+   dust item（银河视图与钻取视图一致生效）。dust 数据生成 / per-ws 播种 / 增量渐入 /
+   patch 重生成与预算数学全部保留不受影响，置 false 即恢复原渲染。 */
+const NEBULA_RENDER_TRIAL_HIDDEN = true;
 
 /**
  * 每星座尘埃可渲染粒数上限（预算均摊纯函数；引擎与冒烟共用同一份预算数学）。
@@ -2451,11 +2457,12 @@ export function buildScenePure(sceneData, captures, regressions) {
     scene.ws.push(ws);
   });
 
-  // 背景星(大球面) + 银河带(扁平环带, 预倾斜——风格 D 专用)
+  // 多层背景星：从星座内部延伸至首屏镜头以远。保留原 RNG 取数序。
   const bg = [];
   for (let i = 0; i < 420; i++) {
     const u = rand() * 2 - 1, th = rand() * TAU, rr = Math.sqrt(1 - u * u);
-    bg.push({ p: [rr * Math.cos(th) * 1500, u * 1500, rr * Math.sin(th) * 1500], m: rand() });
+    const radius = 820 + 6250 * ((i * .61803398875) % 1);
+    bg.push({ p: [rr * Math.cos(th) * radius, u * radius, rr * Math.sin(th) * radius], m: rand() });
   }
   const band = [];
   for (let j = 0; j < 2600; j++) {
@@ -2626,6 +2633,22 @@ function zOf(cam, p) {
   return PROJ.vz + cam.dist;
 }
 
+// The visible part of a tilted circle is contiguous, except at the sampling
+// seam. Start immediately after the near-plane gap, never draw its chord.
+// Reorder references only; the projection pool remains in allocation order.
+function orderVisibleArc(pts, gap) {
+  if (gap <= 0 || gap >= pts.length) return;
+  pts.length--; // last point repeats the first when both ends were visible
+  reverseArc(pts, 0, gap - 1);
+  reverseArc(pts, gap, pts.length - 1);
+  reverseArc(pts, 0, pts.length - 1);
+}
+function reverseArc(pts, start, end) {
+  while (start < end) {
+    const p = pts[start]; pts[start++] = pts[end]; pts[end--] = p;
+  }
+}
+
 /**
  * 创建引擎实例。
  * @param {object} opts
@@ -2766,6 +2789,7 @@ export function createCosmosEngine(opts) {
     fieldUI: null,
     emptyPicks: [],
     cam: { target: [0, 0, 0], yaw: -0.7, pitch: 0.5, dist: homeDistOf(opts.homeDist), fov: 60 },
+    atmosphere: createAtmosphere(projectIntoXYZ),
     /* 银河首屏视距（add-cosmos-zoom-ruler 后续真机调优）：构造选项 `homeDist` 可覆盖
        （测试夹具用），缺席/非法 → HOME_DIST（3000，首屏容纳整座星座天球）；`flyOut`
        无 diveFrom 快照的兜底落点同源。 */
@@ -3752,7 +3776,7 @@ export function createCosmosEngine(opts) {
       const projSlot = ws.__projSlot || (ws.__projSlot = { x: 0, y: 0, s: 0, z: 0 });
       ws.proj = projectInto(cam, center, W, H, projSlot) ? projSlot : null;
 
-      if (ws.archives > 0) {
+      if (ws.archives > 0 && !NEBULA_RENDER_TRIAL_HIDDEN) {
         /* 尘埃段（D1/D3/D4 三合一）：
            - 预算均摊 + 种子流**前缀**裁剪：本星座取前 min(自身粒数, 均摊上限) 粒；
            - 视口剔除：投影后按「基础余量 + 该粒屏显尺寸」判定，屏外不写槽位（零分配）；
@@ -3865,21 +3889,25 @@ export function createCosmosEngine(opts) {
         const orbitPool = p.__orbitPool || (p.__orbitPool = []);
         const orbitR = p.captureStart != null ? p.baseR * lerp(CAPTURE_RING_F0, 1, clamp((t - p.captureStart) / CAPTURE_DUR, 0, 1)) : p.baseR;
         const ci = Math.cos(p.inc), si = Math.sin(p.inc);
-        let oc = 0;
+        let oc = 0, gap = 0;
         for (let i = 0; i <= 48; i++) {
           const a = p.phase + i / 48 * TAU;
           const ca = Math.cos(a) * orbitR, sa = Math.sin(a) * orbitR;
           const slot = orbitPool[oc] || (orbitPool[oc] = { x: 0, y: 0, s: 0, z: 0 });
-          if (!projectIntoXYZ(cam, p.center[0] + ca, p.center[1] + sa * si * 0.9, p.center[2] + sa * ci, W, H, slot)) continue;
+          if (!projectIntoXYZ(cam, p.center[0] + ca, p.center[1] + sa * si * 0.9, p.center[2] + sa * ci, W, H, slot)) {
+            gap = oc; continue;
+          }
           orbitPts[oc] = slot;
           oc += 1;
         }
         orbitPts.length = oc;
-        if (oc > 2) {
+        orderVisibleArc(orbitPts, gap);
+        if (orbitPts.length > 2) {
           /* 轨道环增亮（「行星关联聚焦呈现」/「恒星关联聚焦呈现」）：关联行星自身环标 rel；
              挂卫星时子轨道环同源增亮（下方 pushSatEnvelope 传入同一 α）。 */
           const orbitRel = relSet ? (relSet.orbit.get(p.id) || 0) : 0;
-          const orbitItem = { kind: 'orbit', z: zOf(cam, p.center) - 2, orbitPts: orbitPts, ws: ws, alpha: ws.alpha, data: p };
+          const centerDepth = zOf(cam, p.center);
+          const orbitItem = { kind: 'orbit', z: centerDepth - 2, centerDepth, orbitPts: orbitPts, ws: ws, alpha: ws.alpha, data: p };
           if (orbitRel > 0) {
             orbitItem.rel = true;
             orbitItem.relAlpha = orbitRel;
@@ -3933,6 +3961,10 @@ export function createCosmosEngine(opts) {
         const scr = screenSlot(key);
         scr.x = px; scr.y = py; scr.r = r;
         const it = { kind: 'planet', z: P_PLANET.z, x: px, y: py, r: r, alpha: planetAlpha, data: p, ws: ws, trail: trail, fx: planetFx, birth: birth };
+        // Illuminate from the actual projected host star (binary: barycentre).
+        if (r >= 3 && projectInto(cam, p.center, W, H, P_BIRTH)) {
+          it.sunAngle = Math.atan2(P_BIRTH.y - py, P_BIRTH.x - px);
+        }
         markHovers(it, 'planet', p.id);
         items.push(it);
         picks.push({ x: px, y: py, r: r + 8, e: { kind: 'planet', ws: ws, data: p } });
@@ -4065,16 +4097,19 @@ export function createCosmosEngine(opts) {
     /* 子环点槽位（D4）：同样挂 owner 复用。 */
     const ringPts = owner.__ringPts || (owner.__ringPts = []);
     const ringPool = owner.__ringPool || (owner.__ringPool = []);
-    let rn = 0;
+    let rn = 0, gap = 0;
     for (let i = 0; i <= 40; i++) {
       const a = i / 40 * TAU;
       const slot = ringPool[rn] || (ringPool[rn] = { x: 0, y: 0, s: 0, z: 0 });
-      if (!projectIntoXYZ(cam, owner.wp[0] + Math.cos(a) * rOrb, owner.wp[1] + Math.sin(a) * rOrb * si * 0.9, owner.wp[2] + Math.sin(a) * rOrb * ci, W, H, slot)) continue;
+      if (!projectIntoXYZ(cam, owner.wp[0] + Math.cos(a) * rOrb, owner.wp[1] + Math.sin(a) * rOrb * si * 0.9, owner.wp[2] + Math.sin(a) * rOrb * ci, W, H, slot)) {
+        gap = rn; continue;
+      }
       ringPts[rn] = slot;
       rn += 1;
     }
     ringPts.length = rn;
-    if (rn > 2) {
+    orderVisibleArc(ringPts, gap);
+    if (ringPts.length > 2) {
       const ring = { kind: 'suborbit', z: zOf(cam, owner.wp) - 1, orbitPts: ringPts, alpha: alpha, data: { state: owner.state || 'idle' } };
       if (relAlpha > 0) { ring.rel = true; ring.relAlpha = relAlpha; }
       items.push(ring);
@@ -6464,6 +6499,7 @@ export function createCosmosEngine(opts) {
     ctx.setTransform(E.dpr, 0, 0, E.dpr, 0, 0);
 
     const cam = E.cam;
+    const sky = E.atmosphere.prepare(cam, dt, E.fxStorm || E.face !== FACE_MATTER || !!E.faceTrans);
     /* 背景星/银河带（D4 槽位复用 + 视口剔除）：数组与逐点槽位跨帧复用（`E.bgPool`/
        `E.bandPool` 挂引擎侧，不挂场景 body——bg/band 是场景级共享流）。视口外点不写入
        view（纯呈现层：屏内视觉与无剔除基线零差异）。 */
@@ -6479,7 +6515,9 @@ export function createCosmosEngine(opts) {
       slot.x = P_BG.x;
       slot.y = P_BG.y;
       slot.m = b.m;
-      slot.a = clamp(1 - P_BG.z / 2400, 0.04, 0.8) * (0.45 + 0.55 * b.m);
+      slot.a = (.28 + .55 / (1 + P_BG.z / 2800)) * (.42 + .58 * b.m)
+        * Math.min(1, P_BG.z / 240) * (.93 + .07 * Math.sin(sky.time * .91 + bi));
+      slot.depth = clamp(2300 / P_BG.z, .64, 1.65);
       bgStars[bgCount] = slot;
       bgCount += 1;
     }
@@ -6498,7 +6536,7 @@ export function createCosmosEngine(opts) {
         slot.x = P_BAND.x;
         slot.y = P_BAND.y;
         slot.m = b.m;
-        slot.a = clamp(1 - P_BAND.z / 2600, 0.02, 0.5) * (0.3 + 0.7 * b.m);
+        slot.a = (.11 + .42 / (1 + P_BAND.z / 1400)) * (.3 + .7 * b.m) * Math.min(1, P_BAND.z / 170);
         bandArr[bandCount] = slot;
         bandCount += 1;
       }
@@ -6508,8 +6546,12 @@ export function createCosmosEngine(opts) {
     /* view 对象跨帧复用（皮肤只读；同帧背景与 drawBody 共享同一引用）。 */
     const view = E.view || (E.view = { W: E.W, H: E.H, t: E.t, bgStars: bgStars, band: band });
     view.W = E.W; view.H = E.H; view.t = E.t; view.bgStars = bgStars; view.band = band;
+    view.sky = sky;
 
     style.background(ctx, view);
+    E.atmosphere.draw(ctx, view, cam, style, E.skinMode === 'light');
+    // Opaque silhouettes eclipse distant stars but never hide a pickable body.
+    style.horizon?.(ctx, view);
 
     /* 星场面推进（p2）：面/转场在场才更新（matter 稳态零额外开销）。转场完成在同一帧
        结算——`E.face` 翻转发生在播完之后（按钮图案随之切换；周边界面保持不变）。 */
@@ -7732,6 +7774,7 @@ export function createCosmosEngine(opts) {
       /* 引线层随实例销毁同步清理（polish-cosmos-tip-topmost-layer 2.3）：canvas 已随
          root 移除，context 引用与端点缓存一并释放（SHALL NOT 跨实例残留）。 */
       E.tipCtx = null;
+      E.atmosphere = null;
       E.tipLines.length = 0;
       E.scene = null;
       E.chips = {}; E.slabs = {};

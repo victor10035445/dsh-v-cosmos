@@ -458,11 +458,11 @@ function readLocal() {
   }
 }
 
-function writeLocal(value) {
+function writeLocal(value, onFailure) {
   try {
-    localStorage?.setItem(SETTINGS_KEY, JSON.stringify(value));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(value));
   } catch {
-    /* 隐私模式等写不进就算了（本次会话内设置仍生效） */
+    if (typeof onFailure === 'function') onFailure();
   }
 }
 
@@ -472,8 +472,8 @@ export function loadCosmosSettings() {
 }
 
 /** 合并写入（部分写语义：patch 只覆盖给出的键；净房后落盘）。 */
-export function saveCosmosSettings(patch) {
+export function saveCosmosSettings(patch, onFailure) {
   const merged = sanitizeCosmosSettings({ ...loadCosmosSettings(), ...(patch && typeof patch === "object" ? patch : {}) });
-  writeLocal(merged);
+  writeLocal(merged, onFailure);
   return merged;
 }

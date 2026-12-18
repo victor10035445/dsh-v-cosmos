@@ -1674,11 +1674,12 @@ function goldLiteralsOutsideVarFallback(source) {
   /* DICT zh/en 成对 */
   assert.ok(clientSource.includes('"cosmos.settings.tabSkins": "皮肤"'), "词典 zh：页签名");
   assert.ok(clientSource.includes('"cosmos.settings.tabSkins": "Skins"'), "词典 en：页签名");
-  for (const id of ["deepspace", "rosepine", "fidenza", "linear", "obsidian", "reagent", "chamber", "fluoro", "lotus", "migration", "circuit", "fermata"]) {
+  for (const id of ["deepspace", "rosepine", "fidenza", "linear", "obsidian", "reagent", "chamber", "fluoro", "lotus", "migration", "circuit", "fermata", "aurora", "orrery", "celadon", "garnet"]) {
     assert.ok(clientSource.includes('"cosmos.skin.' + id + '.name"'), "词典：皮肤名 " + id);
     assert.ok(clientSource.includes('"cosmos.skin.' + id + '.ref"'), "词典：血统 " + id);
   }
-  assert.equal((clientSource.match(/"cosmos\.skin\.[a-z]+\.name"/g) ?? []).length, 24, "皮肤名/血统键 zh+en 成对（12×2×2）");
+  assert.equal((clientSource.match(/"cosmos\.skin\.[a-z]+\.name"/g) ?? []).length, 32, "皮肤名 zh+en 成对");
+  assert.equal((clientSource.match(/"cosmos\.skin\.[a-z]+\.ref"/g) ?? []).length, 32, "皮肤描述 zh+en 成对");
 }
 
 /* ── 13b. 选择失败可见性（fix-cosmos-skin-select-feedback 2.1–2.4 / 4.2）──

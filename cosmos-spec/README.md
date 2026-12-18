@@ -136,6 +136,11 @@ MUST NOT 阻断状态步骤；绑定属于可视化纠偏，退回启发式只�
 技能写 proposal / tasks 等落盘文档时须写解析后的真实路径或相对路径（CONTRACT §9
 持久工件禁令）。
 
+**新设备引导**：OpenSpec CLI 检测/安装、技能束完备性（最小必需集尤其
+`openspec-ff-change`）与把技能根写入 `paths.openspecPath` 的完整操作底稿，见主仓
+README「安装 → OpenSpec 依赖引导（新设备必做）」——新设备装 cosmos 插件时由安装代理
+按该节执行，本文件不再重复。
+
 **读取兜底与状态化警示**：模型照抄令牌路径的常见失败调用全部被插件兜底捕获（路径类
 工具 read/write/edit 与 str_replace_editor、glob/grep 的 `path` 与 `pattern` 键、
 bash/pwsh 命令串——命令类只要求令牌在命令串内出现，零命中的 glob/grep 不拦截）——

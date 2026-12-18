@@ -34,7 +34,6 @@ const SESS = Object.freeze({
 export function createSkinObsidian() {
   return createGalaxySkin({
     id: 'obsidian',
-    bg: { mode: 'gradient', stops: ['#232330', '#1a1a20', '#121217'] },
     bgStars: { dim: '#3a3f52', mid: '#c9cbd4', bright: '#d4bff5' },
     dust: ['#2a2d3a', '#4a3f66'],
     prop: PROP,

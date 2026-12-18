@@ -180,7 +180,7 @@ const near = (v, w, eps = 1e-9) => Math.abs(v - w) < eps;
     [28, 48, 41, 32],
     "顶部工具高度净房：越界落端点 / 取整 / 非数字回落 32"
   );
-  assert.equal(COSMOS_SKIN_IDS.length, 12, "枚举来源 = 注册表 12 套");
+  assert.equal(COSMOS_SKIN_IDS.length, 16, "枚举来源 = 注册表 16 套");
   /* 合法 id 透传（逐枚） */
   for (const id of COSMOS_SKIN_IDS) {
     assert.equal(sanitizeCosmosSettings({ skin: id }).skin, id, "合法皮肤透传：" + id);

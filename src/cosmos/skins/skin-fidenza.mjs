@@ -18,6 +18,8 @@ import {
   makeGlowCache, trailStroke, sessColor, mixFade, viewKOf, birthAlphaOf, segAlphaOf,
   dustBornK, satBornKOf, makeDustSprite, dustBatchDraw, patDotDraw
 } from '../skin-kit.mjs';
+import { drawPlate } from './plates.mjs';
+import { strokeOrbit } from '../skin-kit.mjs';
 
 const CREATED = '#5b84a8';
 const INK = '#33322e';
@@ -48,8 +50,6 @@ function makePaper() {
   c.width = c.height = 256;
   const g = c.getContext('2d');
   if (!g) return null;
-  g.fillStyle = '#f4efe4';
-  g.fillRect(0, 0, 256, 256);
   for (let i = 0; i < 900; i++) {
     const x = hashRand(i * 3.1) * 256, y = hashRand(i * 7.7 + 1) * 256;
     g.globalAlpha = 0.05;
@@ -70,6 +70,12 @@ function makePaper() {
   g.globalAlpha = 1;
   paperCanvas = c;
   return c;
+}
+
+function paperGrain(ctx, w, h) {
+  const paper = makePaper();
+  const pat = paper && ctx.createPattern(paper, 'repeat');
+  if (pat) { ctx.fillStyle = pat; ctx.fillRect(0, 0, w, h); }
 }
 
 /** 创建费登莎暖矿皮肤实例（纸面 light 模式）。 */
@@ -203,31 +209,7 @@ export function createSkinFidenza() {
     dustColors: ['#b8563e', '#3f6f74'],
 
     background(ctx, view) {
-      const paper = makePaper();
-      if (paper) {
-        const pat = ctx.createPattern(paper, 'repeat');
-        ctx.fillStyle = pat || '#f4efe4';
-      } else {
-        ctx.fillStyle = '#f4efe4';
-      }
-      ctx.fillRect(0, 0, view.W, view.H);
-      /* 矿物色水彩透明晕：星光自晕染下层透出 */
-      const washes = [
-        { fx: 0.24, fy: 0.3, c: '63,111,116' },
-        { fx: 0.72, fy: 0.62, c: '184,86,62' },
-        { fx: 0.5, fy: 0.88, c: '217,164,65' }
-      ];
-      for (let w = 0; w < washes.length; w++) {
-        const wx = view.W * washes[w].fx + Math.sin(view.t * 0.02 + w * 2) * 14;
-        const wy = view.H * washes[w].fy;
-        const wr = Math.max(view.W, view.H) * 0.3;
-        const wg = ctx.createRadialGradient(wx, wy, 0, wx, wy, wr);
-        wg.addColorStop(0, 'rgba(' + washes[w].c + ',0.07)');
-        wg.addColorStop(0.7, 'rgba(' + washes[w].c + ',0.035)');
-        wg.addColorStop(1, 'rgba(' + washes[w].c + ',0)');
-        ctx.fillStyle = wg;
-        ctx.fillRect(wx - wr, wy - wr, wr * 2, wr * 2);
-      }
+      drawPlate(ctx, view, 'fidenza', paperGrain);
       /* 透明星空：墨点 + 版画小十字 */
       const bs = view.bgStars;
       for (let i = 0; i < bs.length; i++) {
@@ -289,9 +271,7 @@ export function createSkinFidenza() {
         ctx.strokeStyle = hexA(INK, (0.16 * it.alpha).toFixed(3));
         ctx.lineWidth = 0.9;
         ctx.setLineDash([5, 4]);
-        ctx.beginPath();
-        it.orbitPts.forEach(function (p, i) { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
-        ctx.stroke();
+        strokeOrbit(ctx, it);
         ctx.restore();
         return;
       }

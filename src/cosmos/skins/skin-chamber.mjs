@@ -32,6 +32,8 @@ import {
   dustBornK, satBornKOf, createVesselGuard, vesselAnchor,
   makeDustSprite, dustBatchDraw, patDotDraw
 } from '../skin-kit.mjs';
+import { drawPlate, labGrid } from './plates.mjs';
+import { strokeOrbit } from '../skin-kit.mjs';
 
 /* created 取 demo `draft` 的冷蓝支（#6a8ab8）：另一支 in-progress #e8f4ff 近白，
    reviewed = mix(created, '#fff', 0.34) 的「升亮」将失去可辨差异。 */
@@ -168,22 +170,18 @@ export function createSkinChamber() {
     dustColors: DUST,
 
     background(ctx, view) {
-      ctx.fillStyle = '#0a0d12';
-      ctx.fillRect(0, 0, view.W, view.H);
+      drawPlate(ctx, view, 'chamber');
+      const time = view.sky?.time ?? view.t;
       /* 蒸气雾层（3 层缓慢漂移；wash = source-over 柔雾，避免大量逐帧径向渐变） */
       for (let f = 0; f < 3; f++) {
-        const fx = view.W * (0.24 + 0.27 * f) + Math.sin(view.t * 0.05 + f * 2.1) * 46;
-        const fy = view.H * (0.32 + 0.11 * (f % 2)) + Math.cos(view.t * 0.04 + f * 1.3) * 34;
+        const fx = view.W * (0.24 + 0.27 * f + (view.sky?.x || 0) * (.08 + .04 * f)) + Math.sin(time * 0.05 + f * 2.1) * 46;
+        const fy = view.H * (0.32 + 0.11 * (f % 2) + (view.sky?.y || 0) * .08) + Math.cos(time * 0.04 + f * 1.3) * 34;
         const fr = Math.max(view.W, view.H) * 0.28;
         glow.wash(ctx, f === 1 ? '#6f8aa4' : LEAD, fx, fy, fr, 0.12);
       }
       /* 测量标线（探测器腔外的定位网格） */
       ctx.strokeStyle = 'rgba(160,190,210,0.035)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let gx = 0.5; gx < view.W; gx += 64) { ctx.moveTo(gx, 0); ctx.lineTo(gx, view.H); }
-      for (let gy = 0.5; gy < view.H; gy += 64) { ctx.moveTo(0, gy); ctx.lineTo(view.W, gy); }
-      ctx.stroke();
+      labGrid(ctx, view, 64);
       /* 底左标尺：基线 + 5 根刻度（同一路径一次 stroke） */
       ctx.strokeStyle = 'rgba(180,205,225,0.22)';
       const rx = 18, ry = view.H - 24;
@@ -257,9 +255,7 @@ export function createSkinChamber() {
         const pts = it.orbitPts;
         ctx.strokeStyle = hexA(TRACK, 0.09 * it.alpha);
         ctx.lineWidth = 1;
-        ctx.beginPath();
-        pts.forEach(function (p, i) { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
-        ctx.stroke();
+        strokeOrbit(ctx, it);
         ctx.fillStyle = hexA(TRACK, 0.16 * it.alpha);
         ctx.beginPath();
         for (let i = 0; i < pts.length; i += 8) {

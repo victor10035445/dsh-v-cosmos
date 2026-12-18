@@ -17,6 +17,8 @@ import {
   dustBornK, satBornKOf, createVesselGuard, vesselAnchor,
   makeDustSprite, dustBatchDraw, patDotDraw
 } from '../skin-kit.mjs';
+import { drawPlate, labGrid } from './plates.mjs';
+import { strokeOrbit } from '../skin-kit.mjs';
 
 const CREATED = '#6fd8d8';
 const GOLD = '#ffc24a';
@@ -157,18 +159,10 @@ export function createSkinReagent() {
     dustColors: DUST,
 
     background(ctx, view) {
-      const g = ctx.createLinearGradient(0, 0, 0, view.H);
-      g.addColorStop(0, '#0c0f15');
-      g.addColorStop(1, '#080a0f');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, view.W, view.H);
+      drawPlate(ctx, view, 'reagent');
       /* 实验台格网 */
       ctx.strokeStyle = 'rgba(150,180,200,0.028)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let gx = 0.5; gx < view.W; gx += 56) { ctx.moveTo(gx, 0); ctx.lineTo(gx, view.H); }
-      for (let gy = 0.5; gy < view.H; gy += 56) { ctx.moveTo(0, gy); ctx.lineTo(view.W, gy); }
-      ctx.stroke();
+      labGrid(ctx, view, 56);
       /* 玻璃反光尘埃 */
       const bs = view.bgStars;
       for (let i = 0; i < bs.length; i++) {
@@ -238,9 +232,7 @@ export function createSkinReagent() {
         ctx.strokeStyle = hexA(GLASS, 0.14 * it.alpha);
         ctx.lineWidth = 1;
         ctx.setLineDash([3, 6]);
-        ctx.beginPath();
-        it.orbitPts.forEach(function (p, i) { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
-        ctx.stroke();
+        strokeOrbit(ctx, it);
         ctx.setLineDash([]);
         return;
       }

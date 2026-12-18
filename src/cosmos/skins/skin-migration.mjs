@@ -30,6 +30,8 @@ import {
   dustBornK, satBornKOf, createVesselGuard, vesselAnchor,
   makeDustSprite, dustBatchDraw, patDotDraw
 } from '../skin-kit.mjs';
+import { drawPlate } from './plates.mjs';
+import { strokeOrbit } from '../skin-kit.mjs';
 
 /* ── 肤色（暮色紫橙主调；design D5 词汇映射后的四态 / 五态） ── */
 const CREATED = '#8fb6e8';   // 冷亮：暮色里未沉的那抹天光（demo draft 的冷支提亮）
@@ -123,14 +125,15 @@ function flapOf(t, act, phase) {
 }
 
 /** 山脊剪影：远脊淡、近脊实（暮色里的两道墨色边）。 */
-function ridges(ctx, W, H) {
+function ridges(ctx, W, H, sky) {
+  const shift = W * (sky?.x || 0), lift = H * (sky?.y || 0);
   ctx.fillStyle = hexA(INK, 0.5);
   ctx.beginPath();
   ctx.moveTo(0, H);
-  const fy = H * 0.87;
+  const fy = H * 0.87 + lift * .044;
   ctx.lineTo(0, fy + 10);
-  ctx.quadraticCurveTo(W * 0.2, fy - 20, W * 0.4, fy + 6);
-  ctx.quadraticCurveTo(W * 0.62, fy + 22, W * 0.82, fy - 10);
+  ctx.quadraticCurveTo(W * 0.2 + shift * .07, fy - 20, W * 0.4 + shift * .08, fy + 6);
+  ctx.quadraticCurveTo(W * 0.62 + shift * .08, fy + 22, W * 0.82 + shift * .06, fy - 10);
   ctx.quadraticCurveTo(W * 0.93, fy - 20, W, fy + 6);
   ctx.lineTo(W, H);
   ctx.closePath();
@@ -138,10 +141,10 @@ function ridges(ctx, W, H) {
   ctx.fillStyle = hexA(INK, 0.85);
   ctx.beginPath();
   ctx.moveTo(0, H);
-  const ny = H * 0.94;
+  const ny = H * 0.94 + lift * .077;
   ctx.lineTo(0, ny + 6);
-  ctx.quadraticCurveTo(W * 0.22, ny - 16, W * 0.42, ny + 2);
-  ctx.quadraticCurveTo(W * 0.62, ny + 16, W * 0.78, ny - 6);
+  ctx.quadraticCurveTo(W * 0.22 + shift * .15, ny - 16, W * 0.42 + shift * .16, ny + 2);
+  ctx.quadraticCurveTo(W * 0.62 + shift * .16, ny + 16, W * 0.78 + shift * .10, ny - 6);
   ctx.quadraticCurveTo(W * 0.9, ny - 14, W, ny + 6);
   ctx.lineTo(W, H);
   ctx.closePath();
@@ -288,31 +291,18 @@ export function createSkinMigration() {
     dustColors: DUST,
 
     background(ctx, view) {
-      /* 暮色四渐层：靛紫天顶 → 绛紫 → 赤褐 → 地平暖橙 */
-      const g = ctx.createLinearGradient(0, 0, 0, view.H);
-      g.addColorStop(0, '#191333');
-      g.addColorStop(0.5, '#34203c');
-      g.addColorStop(0.8, '#6a3630');
-      g.addColorStop(1, '#b85a32');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, view.W, view.H);
-      /* 落日余晖（地平线以上的暖晕） */
-      const hg = ctx.createRadialGradient(view.W / 2, view.H, 0, view.W / 2, view.H, view.W * 0.62);
-      hg.addColorStop(0, 'rgba(240,150,80,0.16)');
-      hg.addColorStop(1, 'rgba(240,150,80,0)');
-      ctx.fillStyle = hg;
-      ctx.fillRect(0, 0, view.W, view.H);
+      drawPlate(ctx, view, 'migration');
       /* 层云：横陈暮云（缓移，sub-pixel 相位由 t 驱动） */
       for (let c = 0; c < 4; c++) {
-        const cy = view.H * (0.22 + 0.16 * c);
+        const cy = view.H * (0.22 + 0.16 * c + (view.sky?.y || 0) * (.032 + c * .011));
         const cw = view.W * (0.5 + 0.14 * (c % 3));
         ctx.fillStyle = 'rgba(20,16,40,0.10)';
         ctx.beginPath();
-        ctx.ellipse(view.W * (0.3 + 0.18 * c) + Math.sin(view.t * 0.03 + c) * 20, cy, cw, view.H * 0.022, 0, 0, TAU);
+        ctx.ellipse(view.W * (0.3 + 0.18 * c + (view.sky?.x || 0) * (.04 + c * .012)) + Math.sin((view.sky?.time ?? view.t) * 0.03 + c) * 20, cy, cw, view.H * 0.022, 0, 0, TAU);
         ctx.fill();
       }
       /* 山脊剪影（远脊 + 近脊） */
-      ridges(ctx, view.W, view.H);
+      ridges(ctx, view.W, view.H, view.sky);
       /* 早星：只留山脊以上（低空的被暮色吃掉了） */
       const bs = view.bgStars;
       for (let i = 0; i < bs.length; i++) {
@@ -381,9 +371,7 @@ export function createSkinMigration() {
         ctx.strokeStyle = hexA('#e8d2b4', 0.1 * it.alpha);
         ctx.lineWidth = 1;
         ctx.setLineDash([3, 6]);
-        ctx.beginPath();
-        it.orbitPts.forEach(function (p, i) { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
-        ctx.stroke();
+        strokeOrbit(ctx, it);
         ctx.setLineDash([]);
         return;
       }

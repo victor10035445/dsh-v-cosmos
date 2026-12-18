@@ -31,6 +31,8 @@ import {
   dustBornK, satBornKOf, createVesselGuard, vesselAnchor,
   makeDustSprite, dustBatchDraw, patDotDraw
 } from '../skin-kit.mjs';
+import { drawPlate } from './plates.mjs';
+import { strokeOrbit } from '../skin-kit.mjs';
 
 /** demo draft `#9ab0a0` 的偏冷支抬亮、向青偏移（上电冷亮；in-progress 暖金归 executed 金域）。 */
 const CREATED = '#6fe0c8';
@@ -71,20 +73,12 @@ export function createSkinCircuit() {
     return m > 0.88 ? GOLD : (m < 0.5 ? '#93a89c' : '#c8d4c8');
   }
 
-  /* 阻焊焊盘格点：32px 一格 pattern 平铺（demo 同密度；每实例建一次；桩/无 pattern 环境退回稀疏单路径） */
-  let maskPattern = null;
-  let maskTried = false;
-  function padPattern(ctx) {
-    if (maskTried) return maskPattern;
-    maskTried = true;
-    if (typeof document === 'undefined' || !document.createElement) return null;
-    const tile = document.createElement('canvas');
-    tile.width = tile.height = 32;
-    const g = tile.getContext('2d');
-    g.fillStyle = 'rgba(216,224,216,0.1)';
-    g.fillRect(15, 15, 1.2, 1.2);
-    maskPattern = (typeof ctx.createPattern === 'function' ? ctx.createPattern(tile, 'repeat') : null) || null;
-    return maskPattern;
+  /* 焊盘随底图一次印制，避免每帧叠加全屏透明图案。 */
+  function pads(ctx, w, h) {
+    ctx.fillStyle = 'rgba(216,224,216,0.1)';
+    for (let x = 15; x < w; x += 32) {
+      for (let y = 15; y < h; y += 32) ctx.fillRect(x, y, 1.2, 1.2);
+    }
   }
 
   /* ── 器皿：覆铜板（丝印板框四角倒角 + 四边引脚阵列 + QFP 足印 + 板号丝印位；
@@ -374,28 +368,7 @@ export function createSkinCircuit() {
 
     background(ctx, view) {
       /* 阻焊墨绿底 */
-      ctx.fillStyle = '#0d1410';
-      ctx.fillRect(0, 0, view.W, view.H);
-      /* 焊盘格点（pattern 平铺，每帧一次 fill；32px 一个阻焊焊盘点） */
-      const pat = padPattern(ctx);
-      if (pat) {
-        ctx.fillStyle = pat;
-        ctx.fillRect(0, 0, view.W, view.H);
-      } else {
-        ctx.fillStyle = 'rgba(216,224,216,0.05)';
-        ctx.beginPath();
-        for (let gx = 32; gx < view.W; gx += 64) {
-          for (let gy = 32; gy < view.H; gy += 64) ctx.rect(gx, gy, 1.2, 1.2);
-        }
-        ctx.fill();
-      }
-      /* 铜光斜照 */
-      const sheen = ctx.createLinearGradient(0, 0, view.W, view.H);
-      sheen.addColorStop(0, 'rgba(200,138,74,0.035)');
-      sheen.addColorStop(0.5, 'rgba(200,138,74,0)');
-      sheen.addColorStop(1, 'rgba(200,138,74,0.035)');
-      ctx.fillStyle = sheen;
-      ctx.fillRect(0, 0, view.W, view.H);
+      drawPlate(ctx, view, 'circuit', pads);
       /* 焊盘闪光（bgStars = 板面焊盘反光） */
       const bs = view.bgStars;
       for (let i = 0; i < bs.length; i++) {
@@ -482,14 +455,10 @@ export function createSkinCircuit() {
         /* 轨道 = 板级脉冲走线（铜底 + 金芯双描） */
         ctx.strokeStyle = hexA(COPPER, 0.16 * it.alpha);
         ctx.lineWidth = 2;
-        ctx.beginPath();
-        it.orbitPts.forEach(function (p, i) { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
-        ctx.stroke();
+        strokeOrbit(ctx, it);
         ctx.strokeStyle = hexA(GOLD, 0.09 * it.alpha);
         ctx.lineWidth = 0.6;
-        ctx.beginPath();
-        it.orbitPts.forEach(function (p, i) { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
-        ctx.stroke();
+        strokeOrbit(ctx, it);
         return;
       }
 

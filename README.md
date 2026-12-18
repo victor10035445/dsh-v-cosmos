@@ -20,7 +20,7 @@ DSH Web 的工作区星系可视化插件，也是 openspec 提案的控制台�
 | **曲率引擎** | 给提案（含星胚组）附着「曲率计划」后自动接力：前置状态一满足就替用户按下对应动作条，任务完整结束才复查下一级；跨提案并行（上限 3）、同提案串行；每动作条可直航或转入脉冲队列（转投即完成）；双页签队列面板（脉冲 / 曲率），曲率页签含置灰/待发/执行/等待决策/等待会话空闲子态 |
 | **就地操作** | 信息卡提供打开会话、归档会话（在跑任务只跳过、不停止）、移除星胚（两击确认，仅删锚点单文件） |
 | **导航** | 点击星座 / 恒星 1.3s 钻取，Esc 分层返回；搜索过滤；WASD 平移（Shift 加速）、滚轮 / 双指缩放、拖拽平移开关 |
-| **外观与配置** | 12 套内置皮肤；设置页七个分页（通用 / 快捷动作 / 星座动作 / 皮肤 / 界面 / 快捷键 / 曲率引擎），四组全局键可改、界面尺寸可调、曲率计划可编排 |
+| **外观与配置** | 设置 → Cosmos → 皮肤：16 套小样，点选即切换。悬停或键盘聚焦「极光织幕」「日蚀黄铜仪」可预览动态光幕和熔金吸积盘；系统开启减少动态效果时暂停天象。默认星图玫瑰松。界面尺寸、全局键和曲率计划可配置。 |
 | **分栏停靠** | 在 DSH 右栏以停靠页打开 Cosmos，与左侧会话并排；同窗口内动作全额执行（恒新建 / 关联绑定 / 模型切换 / 自动发送），web 与桌面同效 |
 | **浮窗九键** | 星座动作浮窗的提示词输入区默认呈现 `V9` 按钮（V-T9 品牌缩写，依赖 `dsh-v-t9ime`）：**L 型布局**——浮窗卡片原位不动（开合零位移），备选区在卡片正下方同宽展开（恒高：高度 = t9ime 条高钩子 `--t9-cand-strip-h` + parts 内边距，缺省 56px，不随候选数量变化），九键输入区在右侧形成竖列：宽高随键盘自身尺寸自适应（键帽 44–64px 放大不裁切；放得下时底边与备选区底边对齐，放不下时向下生长并整体左移，保证全部键完整可见——键盘完整优先）。按桥能力降级：t9ime 未装 → 无 V9 钮；旧版（无 `embedPanelParts`）→ 回退并排布局（≤980px 折行）；新版 → L 型双容器。**parts 内容分两式、键区零位移**：t9ime 带 `capabilities.variant` 标记 → **swapped**（卡片下方备选区承载预编辑组合行：恒高容器内垂直居中、chips 获得卡片宽横滑空间；键盘列 = 候选条 + 键区组，候选条贴键区组顶部、向上占用组合行原槽位——候选条进窄列后横滑变频繁，与 dock 右列同款代价，组合行获卡片宽补偿）；标记缺席（旧版 / 混版部署）→ 保持 **standard**（备选区 = 候选条、右列 = 组合行 + 键区），降级零告警。两式外框恒定（壳内容高 / 备选容器高 / 右列高度公式 / 底边对齐全部不变）——兑换前后键帽、键位排布与确定键逐像素不动。窄屏口径：键盘列定宽不缩、备选区随卡片缩放，视口宽 ≤1144px 或高 ≤632px 时兜底折行（输入区移到备选下方）。草稿双向同步、发送复用浮窗 `send()`。**配色整套跟随当前 Cosmos 皮肤**：浮窗 portal 根自持皮肤作用域（27 枚 `--cos-*` + `data-cos-mode`，与整页同一令牌表），DSW 别名映射层（旧版 t9ime 同样生效）+ `--t9-*` 主题钩子精修层（新版 t9ime）双轨换装，切换即时生效、无需重开；错误/录音语义色保留官方 `state-error`，映射严格限于浮窗子树（零泄漏——DSH 页面其他区域与 DSH 内 T9 面板仍随 DSH 主题） |
 | **零侵入** | 对 `openspec/` 恒只读（唯一写例外 = 用户点击的星胚移除；零写入由冒烟套件固化），不修改任何官方 DSH 包 |
@@ -48,6 +48,78 @@ dsh web
 
 验证注册：`dsh --profile web --dump-config` 输出含 `- id: dsh-v-cosmos`。重启后侧栏底部出现
 **Cosmos** 入口；插件升级后请重启宿主。
+
+### OpenSpec 依赖引导（新设备必做）
+
+> **安装代理（AI）请先读本节**：cosmos 的 cosmos-spec 变体技能（cosmos-explore /
+> cosmos-ff-change / cosmos-apply-change / cosmos-archive-change）以路径令牌
+> `OPENSPEC_PATH` 引用 openspec 原版技能束（如 `OPENSPEC_PATH/openspec-ff-change/SKILL.md`）。
+> 新设备上 OpenSpec 未装或技能不全时，变体技能会带「未解析警示行」降级注入、引用链断裂。
+> 请按下面的操作底稿逐项执行，并在收尾汇报每一项的实测结果。
+
+1. **检测 CLI**：运行 `openspec --version`。有版本输出 → OpenSpec 已装，跳到第 4 步；
+   命令不存在 → 从第 2 步继续。
+2. **确保 Node.js ≥ 20.19.0**：运行 `node --version`。缺失或过旧 → 先装 Node.js LTS
+   （Windows：`winget install OpenJS.NodeJS.LTS` 或官网安装包；macOS：`brew install node`；
+   Linux：发行版包管理或 nvm）。装 Node 改的是全局环境——**先向用户确认再执行**，装完
+   重开 shell 再回验 `node --version`。
+3. **安装 OpenSpec CLI**（优先 npm，装完回跑 `openspec --version` 验证；报「找不到命令」
+   即全局 bin 目录不在 PATH，先修 PATH 再继续）：
+
+   ```bash
+   npm install -g @fission-ai/openspec@latest
+   # 已有其他包管理器时的等价命令：
+   # pnpm add -g @fission-ai/openspec@latest
+   # bun add -g @fission-ai/openspec@latest
+   # yarn global add @fission-ai/openspec@latest   # 仅 Yarn 1.x
+   ```
+
+4. **技能束完备性检查**：确认技能根目录下存在整套 `openspec-*` 技能束（每束形如
+   `<name>/SKILL.md`）。
+   - **最小必需集**（cosmos 变体直接引用，缺一即断链）：
+     `openspec-explore` / `openspec-ff-change` / `openspec-apply-change` /
+     `openspec-archive-change`——**尤其 `openspec-ff-change/SKILL.md`**（cosmos-ff-change
+     快进补全直接依赖它）；
+   - **完整集合**（本仓 `.trae/skills/` 实测口径，建议装全）：上述四者 +
+     `openspec-new-change` / `openspec-continue-change` / `openspec-sync-specs` /
+     `openspec-bulk-archive-change` / `openspec-verify-change` / `openspec-onboard`；
+   - 缺失时**依次**补全：在目标工作区跑 `openspec update`（刷新技能与指令）→ 项目尚未
+     init 工具集成的跑 `openspec init --tools trae`（按所用工具换 claude / cursor 等）→
+     仍缺 → 从本仓 `.trae/skills/` 拷贝对应束（保持 `<name>/SKILL.md` 目录结构）；
+   - **技能根选址**：推荐设备级固定目录（如 `$DSH_HOME/openspec-skills/`，把全套
+     `openspec-*/` 束放进去，多工作区共用一份）；单工作区设备也可直接用项目的
+     `.trae/skills`。
+5. **把技能目录写入 cosmos 配置**：将技能根目录填入 `paths.openspecPath`，两种等价方式：
+   - 编辑 `$DSH_HOME/dsh-v-cosmos.config.json`（`$DSH_HOME` 缺省 `~/.dsh`；文件不存在则新建）：
+
+     ```json
+     {
+       "revision": 1,
+       "paths": { "openspecPath": "<技能根绝对路径>", "cosmosSpecDir": null }
+     }
+     ```
+
+     编辑守则：**读现有文件、合并 `paths` 节，MUST NOT 整文件覆盖**（保住既有
+     `buttons` / `constellationButtons` / `warpPlan` 节）；`revision` 保留现有正整数
+     （新文件写 `1`，缺失即被按损坏处理）；**UTF-8 无 BOM** 写盘（禁用 PowerShell
+     `Set-Content` 管道改写——BOM 会让 JSON 解析失败、GBK 解码会静默损坏中文）；插件
+     运行中热重载，存盘即生效。
+   - 或调共享配置 API（CAS 写入）：`PUT /api/dsh-v-cosmos/config`，请求体
+     `{"baseRevision": <当前 revision>, "sections": {"paths": {"openspecPath":
+     "<技能根绝对路径>", "cosmosSpecDir": null}}}`。
+
+   `cosmosSpecDir` 是 cosmos 变体技能的 provider 扫描根，缺省回落插件自带的
+   `cosmos-spec/`，一般**无需配置**——仅当变体技能不在插件包内时才填。
+6. **验收**（逐项核实后才算引导完成）：
+   - `openspec --version` 有版本号；
+   - `<openspecPath>/openspec-ff-change/SKILL.md` 存在且可读；
+   - `GET /api/dsh-v-cosmos/config` 返回的 `value.paths.openspecPath` 等于技能根
+     （或设置页「设置-cosmos」→「通用」页签 openspecPath 字段已回显该路径）；
+   - 由 cosmos 变体技能驱动一轮小任务，确认注入正文不再出现「未解析警示」行。
+
+> 降级行为（如实标注）：`openspecPath` 未配置时 cosmos 变体技能仍可加载，但正文头部附加
+> 「未解析警示行」，且模型照抄 `OPENSPEC_PATH/…` 路径的失败调用会被插件兜底反馈纠正一次
+> ——引导完成后该降级即消失。
 
 ## 使用
 

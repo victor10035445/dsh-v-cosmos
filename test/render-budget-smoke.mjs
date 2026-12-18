@@ -24,6 +24,8 @@ import {
 } from "../src/cosmos/engine.mjs";
 import { COSMOS_SKINS, createSkin } from "../src/cosmos/skin-registry.mjs";
 import { makeDustSprite, dustBatchDraw } from "../src/cosmos/skin-kit.mjs";
+import { createAtmosphere, frameSky } from '../src/cosmos/atmosphere.mjs';
+import { skyPlane } from '../src/cosmos/skins/plates.mjs';
 
 /* ── DOM / 帧循环桩（与 engine-smoke / render-smoke 同形） ── */
 
@@ -160,11 +162,11 @@ function spyStyle(useBand = false) {
 }
 
 /** 引擎 + 相对时间基准（每引擎独立时钟：E.t 推进逐位可复现）。 */
-function bootEngine(sceneData, style) {
+function bootEngine(sceneData, style, homeDist = 430) {
   const container = stubEl("div");
   /* 视口剔除/绘制预算夹具沿用经典 430 首屏几何（与 worldAtScreenX 的 DEFAULT_CAM 同口径；
      生产首屏 HOME_DIST=3000 由 engine-smoke 首屏用例覆盖）。 */
-  const engine = createCosmosEngine({ container, style, homeDist: 430 });
+  const engine = createCosmosEngine({ container, style, homeDist });
   engine.setScene(sceneData, "rebuild");
   engine.start();
   let now = 0;
@@ -634,7 +636,7 @@ let bigT = 0;
     });
     return { ctx, rec };
   }
-  const LIGHTER_SKINS = new Set(["deepspace", "rosepine", "linear", "obsidian"]);
+  const LIGHTER_SKINS = new Set(["deepspace", "rosepine", "linear", "obsidian", "aurora", "orrery", "garnet"]);
   const N = 50;
   const pts = [];
   for (let i = 0; i < N; i++) pts.push({ x: 10 + i, y: 20, s: 2, hue: (i % 10) / 10, a: 0.2, born: 0 });
@@ -671,4 +673,127 @@ let bigT = 0;
   assert.ok(rec.rec.ops.some((o) => o.op === "drawImage" && o.spr && typeof o.spr.getContext === "function"), "drawImage 参数为缓存 sprite");
 }
 
+/* Multi-plane continuity, depth, caches, and the reduced motion path. */
+{
+  const cam = { target: [0, 0, 0], yaw: -.7, pitch: .5, dist: 3000, fov: 60 };
+  const sky = frameSky({}, cam, 0);
+  const pan = frameSky({}, { ...cam, target: [300, 0, 0] }, 0);
+  const offset = layer => skyPlane({}, pan, W, H, layer).x - skyPlane({}, sky, W, H, layer).x;
+  assert.ok(offset(2) < offset(1) && offset(1) < offset(0) && offset(0) < 0, '近层向左移得更多');
+  const roundTrip = frameSky({}, { ...cam, yaw: cam.yaw + Math.PI * 2 }, 0);
+  assert.ok(Math.abs(roundTrip.x - sky.x) < 1e-10 && Math.abs(roundTrip.roll - sky.roll) < 1e-10);
+  for (const [w,h] of [[320,900], [2400,640], [1920,1080]]) {
+    for (const dist of [24,155,3000,4200]) for (const pitch of [-1.35, 1.35]) for (const x of [-50000, 50000]) {
+      const move = frameSky({}, { ...cam, dist, pitch, target: [x, x, 0] }, 39);
+      for (let k = 0; k < 3; k++) {
+        const r = skyPlane({}, move, w, h, k);
+        assert.ok(r.x <= 0 && r.y <= 0 && r.w + r.x >= w && r.h + r.y >= h, '透视移动不露底');
+      }
+    }
+  }
+  const pref = { matches: true };
+  window.matchMedia = () => pref;
+  const air = createAtmosphere(projectIntoXYZ);
+  const v = { W, H, bgStars: [], band: null, t: 1, sky: air.prepare(cam, .1, false) };
+  assert.equal(v.sky.time, 0);
+  assert.equal(air.prepare(cam, .1, false), v.sky);
+  assert.equal(v.sky.time, 0, '减少动态效果时没有环境漂移');
+  pref.matches = false;
+  air.prepare(cam, .1, false);
+  assert.ok(v.sky.time > 0);
+  delete window.matchMedia;
+  const make = document.createElement;
+  let allocations = 0;
+  document.createElement = tag => { allocations++; return make(tag); };
+  try {
+    for (const entry of COSMOS_SKINS) {
+      const ctx = stubCtx2d(), style = entry.instance;
+      const planes = [];
+      let dots = 0, transforms = 0;
+      ctx.drawImage = (image, ...coords) => {
+        assert.ok(coords.every(Number.isFinite));
+        if (image.width > 160) planes.push(image);
+      };
+      ctx.fillRect = () => dots++;
+      ctx.transform = (...args) => { assert.ok(args.every(Number.isFinite)); transforms++; };
+      air.prepare(cam, .016, false);
+      style.background(ctx, v);
+      assert.equal(planes.length, ['garnet', 'celadon'].includes(entry.id) ? 3 : 1, entry.id + ': 静态层数');
+      if (entry.id === 'garnet') assert.equal(planes[1].width, planes[1].height);
+      assert.equal(typeof style.horizon === 'function', ['aurora', 'orrery'].includes(entry.id));
+      air.draw(ctx, v, cam, style, entry.mode === 'light');
+      style.horizon?.(ctx, v);
+      assert.ok(dots > 60 && transforms > 0 && transforms <= 72, entry.id + ': 远星与星云可见');
+      const count = allocations;
+      const dive = { ...cam, pitch: .35, dist: 155, target: [-210, 92, 74] };
+      air.prepare(dive, .016, false);
+      style.background(ctx, v);
+      air.draw(ctx, v, dive, style, entry.mode === 'light');
+      style.horizon?.(ctx, v);
+      assert.equal(allocations, count, entry.id + ': 钻取不新建画布');
+    }
+  } finally { document.createElement = make; }
+}
+
+// Fixed camera: the silhouette of the aurora must deform, not merely translate.
+// The eclipse stays put, with differential rotation above/below the shadow.
+{
+  const { auroraSample } = await import('../src/cosmos/skins/kinetic-sky.mjs');
+  for (const layer of [0,1]) {
+    const delta = Array.from({length: 40}, (_, i) => auroraSample({}, i/40, 2, layer).y - auroraSample({}, i/40, 0, layer).y);
+    assert.ok(Math.min(...delta) < -.02 && Math.max(...delta) > .02, '静止机位下波峰与波谷独立形变');
+  }
+  const ctx = stubCtx2d();
+  let ops, depth;
+  ctx.save = () => { depth++; };
+  ctx.restore = () => { assert.ok(--depth >= 0); };
+  ctx.drawImage = (image, ...coords) => ops.push(['image', image.width, ...coords]);
+  for (const key of ['rotate','translate','fill','ellipse','lineTo','scale']) {
+    ctx[key] = (...coords) => { assert.ok(coords.every(Number.isFinite)); ops.push([key, ...coords]); };
+  }
+  function capture(id, time, detail = 1, width = 800, height = 600, clock = 99) {
+    ops = []; depth = 0;
+    createSkin(id).horizon(ctx, { W: width, H: height, t: clock, sky: { time, detail, x: 0, y: 0, roll: 0, inward: 0 } });
+    assert.equal(depth, 0, '画布状态平衡');
+    return ops;
+  }
+  for (const id of ['aurora', 'orrery']) {
+    const first = capture(id, 0);
+    assert.deepEqual(capture(id, 0, 1, 800, 600, 399), first, '冻结天空时钟不受场景时钟影响');
+    assert.notDeepEqual(capture(id, 1), first, '无需移动镜头');
+    for (const w of [320, 360, 570, 800, 1440, 2560]) {
+      const full = capture(id, 8, 1, w), busy = capture(id, 8, .67, w);
+      assert.ok(busy.length > 0 && busy.length < full.length, '繁忙时精简，保留主体');
+    }
+  }
+  const a = capture('orrery', 0), b = capture('orrery', 1);
+  const core = a.findIndex(op => op[0] === 'fill');
+  const maps = arr => arr.filter(op => op[0] === 'image').map(op => op[1]);
+  assert.deepEqual(maps(a.slice(0,core)), [512,768,576,448], '日冕、远侧盘先于暗核');
+  assert.deepEqual(maps(a.slice(core+1)), [768,576,448], '近侧盘在暗核之后');
+  const spins = arr => arr.filter(op => op[0] === 'rotate').map(op => op[1]);
+  const velocity = spins(b).map((angle,i) => angle - spins(a)[i]);
+  assert.ok(velocity[4] > velocity[3] && velocity[3] > velocity[2] && velocity[2] > 0);
+  assert.deepEqual(velocity.slice(2,5), velocity.slice(5,8), '同一条流线在两侧角速度一致');
+  const pos = w => capture('orrery', 0, 1, w, 800).find(op => op[0] === 'translate');
+  assert.ok(Math.abs(pos(799)[1] - pos(800)[1]) < 1, '横竖切换中心连续');
+}
+
+// At extreme zoom the near plane removes an internal section of the orbit.
+// Consecutive survivors must still be neighbours on the original 48-step ring.
+{
+  const style = spyStyle();
+  const ws = wsOf(0, 0, 0, { planet: true });
+  ws.stars[0].off = [0,0,0];
+  const run = bootEngine(sceneOf([ws]), style, 24);
+  run.step(40);
+  const orbit = lastKind(style, 'orbit').it;
+  assert.ok(orbit.orbitPts.length < 49 && orbit.orbitPts.length > 8);
+  for (let i = 1; i < orbit.orbitPts.length; i++) {
+    assert.ok(Math.abs(orbit.orbitPts[i].z - orbit.orbitPts[i-1].z) < 2.1, '可见环无异常跨度');
+  }
+  assert.ok(Math.abs(orbit.orbitPts[0].z - orbit.orbitPts.at(-1).z) < 2.1);
+  assert.ok(orbit.orbitPts[0].z < 14.1 && orbit.orbitPts.at(-1).z < 14.1, '弧段在近裁面断笔');
+  run.engine.stop(); run.engine.dispose(); rafQ.length = 0;
+}
 console.log("render-budget-smoke: all assertions passed");

@@ -22,7 +22,7 @@ which deletes a single anchor).
 | **Console** | Left proposal panel + bottom action bar: pick a proposal, then send "prompt + `@proposal dir`" into a fresh session in that workspace — optional auto-send, model binding, per-button jump-after-execution |
 | **In-place actions** | Info cards: open session, archive session (running work is skipped, never stopped), dismiss embryo (two-click confirm, removes only the anchor file) |
 | **Navigation** | 1.3s dive-in from a constellation chip / star, layered Esc; search filter; WASD pan (Shift boost), wheel / pinch zoom, drag-pan toggle |
-| **Look & config** | 12 built-in skins; six settings tabs (General / Quick actions / Constellation actions / Skins / Interface / Shortcuts); configurable global keys and UI sizes |
+| **Look & config** | Settings → Cosmos → Skins: choose from 16 samples. Hover or focus Aurora silk or Eclipse orrery to preview flowing lights and the accretion disk. Reduced motion pauses these effects. Rosé Pine remains the default. Configurable global keys and UI sizes. |
 | **Split pane** | Dock Cosmos in the DSH right sidebar beside the conversation; actions keep full semantics in the same window (fresh session / explicit binding / model switch / auto-send), identically on web and desktop |
 | **Zero intrusion** | Always read-only toward `openspec/` (sole write exception: the user-clicked embryo dismissal; zero-write asserted by smoke suites); no official DSH package is modified |
 
@@ -50,6 +50,89 @@ dsh web
 Verify: `dsh --profile web --dump-config` should contain `- id: dsh-v-cosmos`. After the
 restart, the **Cosmos** entry appears at the bottom of the sidebar. Restart the host after
 upgrading the plugin.
+
+### OpenSpec bootstrap (required on new machines)
+
+> **Installing agent (AI), read this section first**: cosmos's cosmos-spec variant skills
+> (cosmos-explore / cosmos-ff-change / cosmos-apply-change / cosmos-archive-change) reference
+> the upstream openspec skill bundles through the path token `OPENSPEC_PATH` (e.g.
+> `OPENSPEC_PATH/openspec-ff-change/SKILL.md`). On a fresh machine with OpenSpec missing or
+> an incomplete skill set, the variants inject in a degraded shape with an "unresolved token"
+> warning line and the reference chain breaks. Follow this runbook step by step and report
+> each step's measured outcome when done.
+
+1. **Detect the CLI**: run `openspec --version`. A version prints → OpenSpec is installed,
+   skip to step 4; command not found → continue.
+2. **Ensure Node.js ≥ 20.19.0**: run `node --version`. Missing or older → install Node.js
+   LTS first (Windows: `winget install OpenJS.NodeJS.LTS` or the official installer; macOS:
+   `brew install node`; Linux: distro package manager or nvm). Installing Node touches the
+   global environment — **ask the user before doing it**, then reopen the shell and re-verify
+   `node --version`.
+3. **Install the OpenSpec CLI** (prefer npm; verify with `openspec --version` afterwards;
+   "command not found" means the global bin directory is not on PATH — fix PATH first):
+
+   ```bash
+   npm install -g @fission-ai/openspec@latest
+   # equivalents when another package manager is already present:
+   # pnpm add -g @fission-ai/openspec@latest
+   # bun add -g @fission-ai/openspec@latest
+   # yarn global add @fission-ai/openspec@latest   # Yarn 1.x only
+   ```
+
+4. **Skill-bundle completeness check**: verify the skill root contains the full set of
+   `openspec-*` bundles (each shaped `<name>/SKILL.md`).
+   - **Minimal required set** (referenced directly by cosmos variants; any miss breaks the
+     chain): `openspec-explore` / `openspec-ff-change` / `openspec-apply-change` /
+     `openspec-archive-change` — **especially `openspec-ff-change/SKILL.md`**
+     (cosmos-ff-change fast-forward depends on it directly);
+   - **Full set** (measured against this repo's `.trae/skills/`; install all of it):
+     the four above plus `openspec-new-change` / `openspec-continue-change` /
+     `openspec-sync-specs` / `openspec-bulk-archive-change` / `openspec-verify-change` /
+     `openspec-onboard`;
+   - To fill gaps, in order: run `openspec update` in the target workspace (refresh skills
+     and instructions) → if the project was never tool-initialized, run
+     `openspec init --tools trae` (substitute claude / cursor etc. per the tool in use) →
+     still missing → copy the missing bundles from this repo's `.trae/skills/`
+     (keep the `<name>/SKILL.md` layout);
+   - **Choosing the skill root**: prefer a device-level fixed directory (e.g.
+     `$DSH_HOME/openspec-skills/`, holding the full `openspec-*/` set, shared by all
+     workspaces); a single-workspace machine may point at the project's `.trae/skills`.
+5. **Write the skills directory into cosmos config**: fill the skill root into
+   `paths.openspecPath`, either of two equivalent ways:
+   - edit `$DSH_HOME/dsh-v-cosmos.config.json` (`$DSH_HOME` defaults to `~/.dsh`; create the
+     file when absent):
+
+     ```json
+     {
+       "revision": 1,
+       "paths": { "openspecPath": "<absolute skill root>", "cosmosSpecDir": null }
+     }
+     ```
+
+     Editing rules: **read the existing file and merge the `paths` section; MUST NOT rewrite
+     the whole file** (preserve existing `buttons` / `constellationButtons` / `warpPlan`);
+     keep the existing positive-integer `revision` (new files write `1`; a missing revision
+     makes the store unusable); write **UTF-8 without BOM** (never rewrite via PowerShell
+     `Set-Content` pipes — a BOM breaks JSON parsing and GBK decoding silently corrupts
+     non-ASCII); the plugin hot-reloads the store, so saving takes effect at once.
+   - or call the shared-config API (CAS write): `PUT /api/dsh-v-cosmos/config` with body
+     `{"baseRevision": <current revision>, "sections": {"paths": {"openspecPath":
+     "<absolute skill root>", "cosmosSpecDir": null}}}`.
+
+   `cosmosSpecDir` is the provider scan root for the cosmos variant skills; it falls back to
+   the bundled `cosmos-spec/` and normally **needs no configuration** — set it only when the
+   variants live outside the plugin package.
+6. **Acceptance** (every item must pass before the bootstrap counts as done):
+   - `openspec --version` prints a version;
+   - `<openspecPath>/openspec-ff-change/SKILL.md` exists and is readable;
+   - `GET /api/dsh-v-cosmos/config` returns `value.paths.openspecPath` equal to the skill
+     root (or the Settings → Cosmos → General `openspecPath` field shows the path);
+   - drive one small task through a cosmos variant skill and confirm the injected text no
+     longer carries the "unresolved token" warning line.
+
+> Degraded behaviour (stated as-is): with `openspecPath` unset the cosmos variants still
+> load, but a warning line is prepended and a model copying an `OPENSPEC_PATH/…` path gets
+> one corrective feedback on failure — the degradation disappears once this bootstrap is done.
 
 ## Usage
 

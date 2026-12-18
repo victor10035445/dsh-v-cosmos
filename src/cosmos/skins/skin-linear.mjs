@@ -35,7 +35,6 @@ const SESS = Object.freeze({
 export function createSkinLinear() {
   return createGalaxySkin({
     id: 'linear',
-    bg: { mode: 'gradient', stops: ['#14152b', '#0b0c12', '#070809'] },
     bgStars: { dim: '#2a2e40', mid: '#9aa2b1', bright: '#8f9bd8' },
     dust: ['#1b1e2e', '#2a3350'],
     dustAlpha: 0.9,

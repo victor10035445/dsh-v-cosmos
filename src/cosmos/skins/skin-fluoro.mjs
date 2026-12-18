@@ -40,6 +40,8 @@ import {
   dustBornK, satBornKOf, createVesselGuard, vesselAnchor,
   makeDustSprite, dustBatchDraw, patDotDraw
 } from '../skin-kit.mjs';
+import { drawPlate } from './plates.mjs';
+import { strokeOrbit } from '../skin-kit.mjs';
 
 /* ── 荧光探针常数（demo 血统：DAPI 蓝 / GFP 绿 / mCherry 暖红 三通道） ── */
 const CREATED = '#4a78d8';   // demo draft —— draft/in-progress 中的冷支（DAPI 冷蓝）
@@ -301,17 +303,7 @@ export function createSkinFluoro() {
     dustColors: DUST,
 
     background(ctx, view) {
-      /* 暗场：纯黑底 + 极淡目镜晕（场中心微亮、场边缘压暗）+ 暗场尘点 */
-      ctx.fillStyle = '#030304';
-      ctx.fillRect(0, 0, view.W, view.H);
-      const vg = ctx.createRadialGradient(
-        view.W / 2, view.H / 2, 0,
-        view.W / 2, view.H / 2, Math.max(view.W, view.H) * 0.7
-      );
-      vg.addColorStop(0, 'rgba(20,30,34,0.10)');
-      vg.addColorStop(1, 'rgba(0,0,0,0.4)');
-      ctx.fillStyle = vg;
-      ctx.fillRect(0, 0, view.W, view.H);
+      drawPlate(ctx, view, 'fluoro');
       const bs = view.bgStars;
       for (let i = 0; i < bs.length; i++) {
         const s = bs[i];
@@ -392,9 +384,7 @@ export function createSkinFluoro() {
         ctx.strokeStyle = hexA(MEMBRANE, 0.12 * it.alpha);
         ctx.lineWidth = 1;
         ctx.setLineDash([1, 4]);
-        ctx.beginPath();
-        it.orbitPts.forEach(function (p, i) { if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); });
-        ctx.stroke();
+        strokeOrbit(ctx, it);
         ctx.setLineDash([]);
         return;
       }

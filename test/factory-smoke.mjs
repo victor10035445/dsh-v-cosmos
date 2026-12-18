@@ -145,7 +145,7 @@ assert.equal(typeof exportsShape.createSkin, "function", "皮肤工厂导出");
 assert.equal(typeof exportsShape.applySkinTokens, "function", "HUD 令牌下发导出");
 assert.equal(typeof exportsShape.CosmosSkinPanel, "function", "皮肤面板组件导出");
 assert.equal(typeof exportsShape.cosmosSkinStore?.getSnapshot, "function", "当前皮肤投影导出");
-assert.equal(exportsShape.COSMOS_SKINS.length, 12, "12 套内置皮肤注册表导出");
+assert.equal(exportsShape.COSMOS_SKINS.length, 16, "16 套内置皮肤注册表导出");
 assert.equal(exportsShape.COSMOS_DEFAULT_SKIN, "rosepine", "默认皮肤 = rosepine");
 assert.ok(exportsShape.COSMOS_SKIN_IDS.includes("deepspace"), "id 枚举含回归基线 deepspace");
 assert.equal(exportsShape.createSkin("nope").skin, "rosepine", "未知 id → 回落默认（不抛错）");

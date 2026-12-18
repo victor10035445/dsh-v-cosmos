@@ -769,7 +769,7 @@ const BUTTON = { name: "审查", prompt: "请使用 /cosmos-review 审查本提�
 
   assert.equal(COSMOS_SETTINGS_VERSION, 16, "设置面 v16（add-cosmos-constellation-favorites：v15 → v16 新增 favorites；v14 → v15 新增 worksContours/worksAscii；v13 → v14 新增 wsToolSize；v12 → v13 新增 patLineDim；v10 = launchMode/window→dock 迁移，v11 = templateNames，v12 = 删缩放阈值两键；版本号只进不退）");
   const cards = COSMOS_SKINS.map(skinCardOf);
-  assert.equal(cards.length, 12, "12 张卡片");
+  assert.equal(cards.length, 16, "16 张卡片");
   assert.deepEqual(cards.map((c) => c.id), COSMOS_SKINS.map((s) => s.id), "卡片顺序 = 注册表顺序");
   assert.equal(cards.filter((c) => c.isDefault).length, 1, "默认徽标唯一");
   assert.equal(cards.find((c) => c.isDefault).id, COSMOS_DEFAULT_SKIN, "默认徽标落在 rosepine");
@@ -788,10 +788,21 @@ const BUTTON = { name: "审查", prompt: "请使用 /cosmos-review 审查本提�
   };
   try {
     assert.equal(loadCosmosSettings().skin, COSMOS_DEFAULT_SKIN, "无存储 → 默认皮肤");
+    for (const {id} of cards) {
+      assert.equal(saveCosmosSettings({skin:id}).skin, id);
+      assert.equal(loadCosmosSettings().skin, id);
+    }
     assert.equal(saveCosmosSettings({ skin: "fermata" }).skin, "fermata", "点选写入");
     assert.equal(loadCosmosSettings().skin, "fermata", "重开读回同一皮肤");
     assert.equal(sanitizeCosmosSettings(JSON.parse(store.get("dsh-v-cosmos:settings"))).skin, "fermata", "落盘载荷经净房仍合法");
     assert.equal(saveCosmosSettings({ skin: "not-a-skin" }).skin, COSMOS_DEFAULT_SKIN, "非法值写侧回落默认");
+    const normal = globalThis.localStorage.setItem;
+    globalThis.localStorage.setItem = () => { throw new Error('quota'); };
+    let failures = 0;
+    assert.equal(saveCosmosSettings({ skin: 'celadon' }, () => failures++).skin, 'celadon');
+    assert.equal(failures, 1);
+    assert.equal(loadCosmosSettings().skin, COSMOS_DEFAULT_SKIN);
+    globalThis.localStorage.setItem = normal;
     store.set("dsh-v-cosmos:settings", "{not json");
     assert.equal(loadCosmosSettings().skin, COSMOS_DEFAULT_SKIN, "损坏载荷 → 默认（无报错）");
   } finally {

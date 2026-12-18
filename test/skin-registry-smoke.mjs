@@ -80,14 +80,16 @@ function countingCtx(onOp) {
 
 const EXPECTED_IDS = [
   "deepspace", "rosepine", "fidenza", "linear", "obsidian",
-  "reagent", "chamber", "fluoro", "lotus", "migration", "circuit", "fermata"
+  "reagent", "chamber", "fluoro", "lotus", "migration", "circuit", "fermata",
+  "aurora", "orrery", "celadon", "garnet"
 ];
 
 /* ── 1. 清单形状 ── */
 {
-  assert.deepEqual([...COSMOS_SKIN_IDS], EXPECTED_IDS, "12 套内置皮肤 id 与顺序（design D2 表）");
+  assert.deepEqual([...COSMOS_SKIN_IDS], EXPECTED_IDS, "经典系列顺序不变 + 艺术系列");
   assert.equal(new Set(COSMOS_SKIN_IDS).size, COSMOS_SKIN_IDS.length, "id 唯一");
-  assert.equal(COSMOS_SKINS.length, 12, "注册表长度");
+  assert.equal(COSMOS_SKINS.length, 16, "注册表长度");
+  assert.deepEqual(COSMOS_SKINS.filter(e => skinCardOf(e).collection).map(e => e.id), EXPECTED_IDS.slice(12));
   assert.equal(COSMOS_DEFAULT_SKIN, "rosepine", "默认皮肤 = 星图玫瑰松（spec）");
   assert.equal(skinEntryOf("nope"), null, "未知 id → null（entry 查询面）");
   assert.equal(resolvedSkinEntry("nope").id, COSMOS_DEFAULT_SKIN, "未知 id → 回落默认");
@@ -95,7 +97,7 @@ const EXPECTED_IDS = [
   assert.equal(resolvedSkinEntry(42).id, COSMOS_DEFAULT_SKIN, "非字符串 id → 回落默认（不抛错）");
 
   const modes = COSMOS_SKINS.filter((entry) => entry.mode === "light").map((entry) => entry.id);
-  assert.deepEqual(modes, ["fidenza"], "唯一 light 模式皮肤 = fidenza（design D2）");
+  assert.deepEqual(modes, ["fidenza", "celadon"], "纸面与瓷釉为亮色");
   for (const entry of COSMOS_SKINS) {
     assert.equal(typeof entry.name, "string", entry.id + ": name");
     assert.equal(typeof entry.ref, "string", entry.id + ": ref");
@@ -123,19 +125,20 @@ const EXPECTED_IDS = [
     reagent: "bar",
     fluoro: "ring",
     lotus: "ring",
-    fermata: "ring"
+    fermata: "ring",
+    aurora: "bar", orrery: "ring", celadon: "bar", garnet: "segment"
   };
-  assert.deepEqual([...COSMOS_SKIN_IDS].sort(), Object.keys(ASSIGNED).sort(), "指派表覆盖全部 12 套内置皮肤（无一缺席/多余）");
+  assert.deepEqual([...COSMOS_SKIN_IDS].sort(), Object.keys(ASSIGNED).sort(), "指派表覆盖全部内置皮肤");
   for (const entry of COSMOS_SKINS) {
     assert.equal(typeof entry.progressShape, "string", entry.id + ": progressShape 字段在册（可选字段已落值）");
     assert.ok(COSMOS_PROGRESS_SHAPES.includes(entry.progressShape), entry.id + ": progressShape 落在枚举内");
     assert.equal(entry.progressShape, ASSIGNED[entry.id], entry.id + ": progressShape 与指派表一致");
   }
   const byShape = (shape) => COSMOS_SKINS.filter((entry) => entry.progressShape === shape).map((entry) => entry.id);
-  assert.equal(byShape("segment").length, 5, "segment 5 套");
-  assert.equal(byShape("bar").length, 4, "bar 4 套");
-  assert.equal(byShape("ring").length, 3, "ring 3 套");
-  assert.deepEqual(byShape("ring"), ["fluoro", "lotus", "fermata"], "ring 指派（培养皿/涟漪/倚音弧）");
+  assert.equal(byShape("segment").length, 6);
+  assert.equal(byShape("bar").length, 6);
+  assert.equal(byShape("ring").length, 4);
+  assert.deepEqual(byShape("ring"), ["fluoro", "lotus", "fermata", "orrery"]);
   /* clamp 纯函数（MUST NOT 抛错）：枚举内原样，其余一律 segment。 */
   for (const shape of COSMOS_PROGRESS_SHAPES) assert.equal(progressShapeOf(shape), shape, "枚举内原样：" + shape);
   for (const bad of [undefined, null, "", "nope", 42, {}, [], ["ring"], "Segment", " bar", "bar ", "segment\n"]) {
@@ -380,4 +383,37 @@ for (const entry of COSMOS_SKINS) {
   assert.deepEqual(COSMOS_SKINS.map((e) => e.id), [...EXPECTED_IDS], "卡片顺序 = 注册表顺序");
 }
 
-console.log("skin-registry-smoke ok · " + COSMOS_SKIN_IDS.length + " 套皮肤 × (接口 / 全分支 / 器皿去重 / 令牌表 / 下发)");
+{
+  const { paintStudy } = await import('../src/cosmos/skin-study.mjs');
+  const { drawPlate, plateSize } = await import('../src/cosmos/skins/plates.mjs');
+  for (const entry of COSMOS_SKINS) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 480; canvas.height = 176;
+    assert.doesNotThrow(() => paintStudy(canvas, entry), entry.id + ': 选肤小样');
+  }
+  for (const [w, h] of [[3840,2160], [910,1640], [400,1024], [8192,8192], [1,500]]) {
+    const [x,y] = plateSize(w, h);
+    assert.ok(x > 0 && y > 0 && Math.max(x,y) <= 1536 && x*y <= 1250000);
+  }
+  let bakes = 0, blits = 0;
+  const canvas = document.createElement('canvas');
+  const original = document.createElement;
+  const g = countingCtx(() => { bakes++; }).ctx;
+  canvas.getContext = () => g;
+  const target = { drawImage(c) { assert.equal(c, canvas); blits++; } };
+  try {
+    document.createElement = () => canvas;
+    for (const id of EXPECTED_IDS) {
+      const before = bakes;
+      drawPlate(target, view, id);
+      assert.ok(bakes > before, id + ': 换肤重绘底图');
+      const warm = bakes;
+      drawPlate(target, { ...view, t: 9 }, id);
+      assert.equal(bakes, warm, id + ': 稳态仅贴图');
+      drawPlate(target, { ...view, W: 1024 }, id);
+      assert.ok(bakes > warm, id + ': 改尺寸时更新');
+    }
+    assert.equal(blits, 3 * EXPECTED_IDS.length);
+  } finally { document.createElement = original; }
+}
+console.log("skin-registry-smoke ok · " + COSMOS_SKIN_IDS.length + " 套皮肤 × (接口 / 全分支 / 器皿去重 / 令牌表 / 下发 / 小样 / 缓存)");
