@@ -26,6 +26,14 @@ metadata:
 - 内容：`{ "name": "<slug>", "by": "cosmos-explore", "at": <epoch 毫秒>, "sessionId": $env:DSH_SESSION_ID }`
   （`sessionId` 取当前写入会话 id——与锚点写入同为会话动作，供 Cosmos 把同一探索
   会话的多个锚点归并为一张星胚卡片；环境变量缺失时省略该字段，读取方按无关联处理）
+- 可选执行模型建议 `model`（CONTRACT §2/§3；**模型策略**）：仅当用户对某提案有明确
+  执行模型需求，或探索讨论得出明确的执行模型结论时 MAY 落键；用户无特别需求
+  **MUST NOT 落键**（保持存储最小形，行为与从前一致）。形状与按钮绑定同构：
+  `"model": { "provider": "<非空>", "model": "<非空>", "reasoningEffort": "<可选非空>" }`；
+  无推理等级需求时 MUST NOT 落 `reasoningEffort` 键。写出前 MUST 自查（`provider` /
+  `model` 为非空字符串；`reasoningEffort` 若存在为非空字符串；非法形状 MUST NOT 落盘，
+  读取方对非法值按未绑定容错）。此键是 **ff 接力的唯一来源**：锚点随点燃删除，ff 会把它
+  转写进 `.state.json` 供后续执行路径现读；无特别需求就不落键。
 - 可选依赖声明 `requires`（CONTRACT §3；形状/容错唯一定义点 = cosmos-spec capability
   `cosmos-proposal-dependency`）：建议**链式多提案**（后序提案依赖前序先执行）时，为后序
   提案锚点追加

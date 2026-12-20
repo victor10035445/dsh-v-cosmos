@@ -40,6 +40,7 @@
 
 import { allTemplates, TEMPLATE_COUNT } from "./cosmos/templates.mjs";
 import { sanitizeTemplateOverrides } from "./template-assign.mjs";
+import { normalizeModelBinding } from "./proposal-model.mjs";
 
 /** 生命周期枚举（含 merge 层星胚 `proto`；磁盘枚举只有 created/reviewed/executed）。 */
 const LIFECYCLE_STATES = new Set(["proto", "created", "reviewed", "executed"]);
@@ -947,7 +948,8 @@ export function mergeScene({ skeleton, sessions, workspaces, statuses = null, no
       const lineage = lineageBySlug.get(star.id) ?? null;
       const embryoAt = Number(lineage?.embryoAt);
       const ignitedMs = Number(lineage?.ignitedMs);
-      return {
+      const model = normalizeModelBinding(star.model);
+      const out = {
         id: star.id,
         name: star.name,
         lifecycle: LIFECYCLE_STATES.has(star.lifecycle) ? star.lifecycle : "created",
@@ -968,6 +970,9 @@ export function mergeScene({ skeleton, sessions, workspaces, statuses = null, no
         /* 台账点燃时刻（3.1 扩展，scope ③）：块内同刻 birthMs 的次序兜底输入。 */
         ignitedMs: Number.isFinite(ignitedMs) && ignitedMs > 0 ? ignitedMs : null
       };
+      /* 提案级模型绑定（add-proposal-model-binding）：合法才透传，非法/缺失不投影。 */
+      if (model !== undefined) out.model = model;
+      return out;
     });
     const starIds = new Set(stars.map((star) => star.id));
     for (const anchor of Array.isArray(ws.pending) ? ws.pending : []) {
@@ -1303,7 +1308,12 @@ function starPropertySignature(star) {
     star.birthMs ?? "",
     star.embryoAt ?? "",
     star.embryoSessionId ?? "",
-    star.ignitedMs ?? ""
+    star.ignitedMs ?? "",
+    /* 提案模型绑定（add-proposal-model-binding）：改绑必须判属性级 patch，面板徽章才
+       能随骨架重扫刷新（不能因其它属性不变而判 none 早退）。 */
+    normalizeModelBinding(star.model) === undefined
+      ? ""
+      : JSON.stringify(normalizeModelBinding(star.model))
   ].join("|");
 }
 

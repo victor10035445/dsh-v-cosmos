@@ -2340,6 +2340,10 @@ function goldLiteralsOutsideVarFallback(source) {
   const cardsSlice = panelBody.slice(cardsAt, footerAt);
   assert.ok(!cardsSlice.includes("drilled"), "卡片渲染对钻取态零特判（银河/钻取共用 → 仅星胚分组照常呈现星胚卡）");
   assert.ok(cardsSlice.includes('data-embryo={card.isEmbryo ? "true" : undefined}'), "星胚卡在银河态同款渲染（data-embryo 钩子）");
+  assert.ok(
+    cardsSlice.includes("{card.modelLabel ? (") && cardsSlice.includes('data-cosmos-model-badge="true"'),
+    "正式星卡按投影 modelLabel 门控渲染执行模型徽章（add-proposal-model-binding 4.3；无绑定零布局）"
+  );
   assert.ok(!panelBody.includes("model.groups.filter("), "分组不在组件层二次过滤（口径由投影层决定）");
   /* 星胚样式不受钻取态作用域限制（银河态同样生效）。 */
   const embryoSelectors = [...clientSource.matchAll(/([^{}\n]*\[data-embryo\][^{}\n]*)\{/g)].map((m) => m[1]);

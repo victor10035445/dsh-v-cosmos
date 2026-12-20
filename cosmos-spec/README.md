@@ -55,6 +55,20 @@ SkillProvider）在注入会话前渲染为该设备配置的真实路径。
 「进入流程」写入发生在派发之前，天然满足。回填为主会话专属动作，子会话只勾 tasks.md
 并返回报告，不得写 `.state.json`。
 
+提案级模型绑定（add-proposal-model-binding）：两个契约文件都新增**可选**的 `model` 键
+（`{ provider, model, reasoningEffort? }`，与按钮绑定同构；缺省不落键、非法形状按未绑定
+容错，旧文件零迁移，契约版本仍为 `1`）。explore 只在用户明确模型需求或探索讨论有明确
+结论时写锚点 `model`（用户无特别需求 MUST NOT 落键）；ff 创建提案时从同名锚点接力写入
+`.state.json`（唯一来源；无键或非法不落盘，并在回复注明未承接/未设置），随后照常删锚点。
+状态推进写入（review / apply 回填）MUST **读改写**：仅更新 `state` / `setBy` / `at`，既有
+`model` 等键原样保留（固定四键覆盖写会静默抹掉绑定）。执行期按
+`提案绑定 ?? 按钮绑定 ?? 跟随会话默认` 解析（普通点击 / ＋队列 / 曲率·提案目标在点火
+时刻现读；曲率·星胚 proto 路径豁免、零 `selectModel`），星卡与队列/曲率条目在投影时刻用
+同一解析函数呈现执行模型徽章（徽章为投影时刻求值，与点火时刻的间隔窗口内差异仅来自
+用户自身改绑）。v1 无点火期目录校验（服务端无模型目录读面）：无效绑定经
+既有 `selectModel` 失败语义显式暴露（点击 toast / 投递 `model-unavailable`），徽章仍如实
+呈现该绑定值；窗口期内状态回填保留纪律依赖 review/apply 技能同步升级（本仓已随变更落地）。
+
 星胚归并：锚点可选携带 `sessionId`（写入会话 id）——同一探索会话的多个锚点归并为
 **一张**星胚合并卡片（卡内逐行列出推荐 slug），缺 `sessionId` 的旧锚点各自成卡。
 
@@ -71,11 +85,11 @@ SkillProvider）在注入会话前渲染为该设备配置的真实路径。
 └─ openspec/
    ├─ changes/
    │  └─ <name>/                活跃提案（openspec CLI 原生管理）
-   │     ├─ .state.json         ← 契约文件一：生命周期 {version, state, setBy, at}
+   │     ├─ .state.json         ← 契约文件一：生命周期 {version, state, setBy, at, model?}
    │     ├─ proposal.md / design.md / tasks.md / specs/ …（CLI 原生工件，不变）
    │     └─ archive/            归档提案（无需状态——已不在活跃状态）
    └─ pending-changes/          ← 契约文件二：待创建锚点（一文件一条目）
-      └─ <slug>.json            {name, by, at, sessionId?}
+      └─ <slug>.json            {name, by, at, sessionId?, requires?, model?}
 ```
 
 - 两个文件均为 **UTF-8 无 BOM** 的合法 JSON（见 CONTRACT §7 编码纪律）；
@@ -112,10 +126,10 @@ SkillProvider）在注入会话前渲染为该设备配置的真实路径。
 
 | 技能 | 状态动作 |
 |---|---|
-| `cosmos-explore` | 探索结论建议创建提案时写 `pending-changes/<slug>.json` 锚点（同名提案目录在册时跳过写入；含写入会话 `sessionId`，同一探索会话的锚点在面板归并呈现为一张星胚卡片）；可选「关联绑定」：全部建议 slug 一次绑定 |
-| `cosmos-ff-change` | 创建（补全全量 artifacts）+ 创建成功写 `.state.json`（created）+ 以所建提案名清理锚点；可选「关联绑定」：本次创建的全部提案一次绑定 |
-| `cosmos-review` | 审阅回填（经收尾门禁）：tasks 未全勾 → reviewed；全勾 → executed；可选「关联绑定」：收尾绑定本提案 |
-| `cosmos-apply-change` | 进入流程时（派发前，门禁天然满足）按 tasks 回填 executed；收尾时经门禁回填（只进不退）；可选「关联绑定」：收尾绑定本次流程涉及的全部提案 |
+| `cosmos-explore` | 探索结论建议创建提案时写 `pending-changes/<slug>.json` 锚点（同名提案目录在册时跳过写入；含写入会话 `sessionId`，同一探索会话的锚点在面板归并呈现为一张星胚卡片；有明确执行模型结论时可按模型策略附可选 `model`）；可选「关联绑定」：全部建议 slug 一次绑定 |
+| `cosmos-ff-change` | 创建（补全全量 artifacts）+ 创建成功写 `.state.json`（created，并从同名锚点接力可选 `model`）+ 以所建提案名清理锚点；可选「关联绑定」：本次创建的全部提案一次绑定 |
+| `cosmos-review` | 审阅回填（经收尾门禁）：tasks 未全勾 → reviewed；全勾 → executed；读改写保留既有键（含 `model`）；可选「关联绑定」：收尾绑定本提案 |
+| `cosmos-apply-change` | 进入流程时（派发前，门禁天然满足）按 tasks 回填 executed；收尾时经门禁回填（只进不退）；读改写保留既有键（含 `model`）；可选「关联绑定」：收尾绑定本次流程涉及的全部提案 |
 | `cosmos-archive-change` | 无需状态回填（归档提案不渲染恒星）；归档完成后以刚归档提案名清理残锚（CONTRACT §6.4，存在才删、缺失幂等）；可选「会话扫尾」——经插件端点批量归档关联会话 + 自改名 `已归档-`（端点不可达 → 跳过并注明，不阻断归档） |
 
 四技能的「关联绑定」步骤调用同一端点（`POST /api/dsh-v-cosmos/bind-session`，

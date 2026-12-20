@@ -345,6 +345,8 @@ assert.equal("prompt" in projected, false, "投影不含 prompt 正文");
 assert.equal("button" in projected, false, "投影不逐字暴露按钮快照");
 assert.equal(projected.autoSend, true, "投影标注恒自动发送");
 assert.equal(projected.buttonName, "B1", "按钮名透出");
+assert.deepEqual(projected.buttonModel, { provider: "deepseek", model: "deepseek-chat", reasoningEffort: "high" }, "对外投影派生 buttonModel（不暴露 button 快照本体）");
+assert.equal("buttonModel" in full, false, "buttonModel 只是投影派生字段，不写回持久条目形状");
 assert.equal(publicEntryOf(full, { running: false, waiting: true }).subState, "waiting", "等待决策子态优先");
 assert.equal(publicEntryOf(full, null).subState, undefined, "无活动信号不输出子态");
 const snapshot = publicSnapshotOf(two, (wsId, entry) => (entry.id === "q-a" ? { running: true } : null));

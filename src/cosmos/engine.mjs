@@ -7814,6 +7814,10 @@ export function createCosmosEngine(opts) {
         local.lifecycle = star.lifecycle ?? local.lifecycle;
         local.setBy = star.setBy ?? null;
         local.at = star.at ?? null;
+        /* 提案模型绑定投影（add-proposal-model-binding）：属性 patch 同步，避免引擎持有的
+           场景副本在改绑后残留旧 model（模型徽章主读 mergedScene，此处保持数据一致）。 */
+        if (star.model === undefined) delete local.model;
+        else local.model = star.model;
         local.tasks = star.tasks; local.age = star.age; local.act = star.act || 0;
         local.starIndex = i;
         const off = star.off ?? [0, 0, 0];

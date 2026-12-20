@@ -54,6 +54,31 @@ export async function bindSession(input) {
 }
 
 /**
+ * 点击时刻提案模型绑定现读（add-proposal-model-binding 3.3）：
+ * `GET /proposal-model?wsId=&proposalId=` → 只读选中提案 `.state.json` 的 `model`。
+ * 同款容错形：网络/非 2xx/坏体 → `{ok:false, error}`，调用方按解析失败兜底按钮绑定，
+ * MUST NOT 阻断点击链路。成功但未绑定/非法 → `{ok:true, model:null}`。
+ * @param {string} wsId
+ * @param {string} proposalId
+ * @returns {Promise<{ok: true, model: object|null}|{ok: false, error: string}>}
+ */
+export async function fetchProposalModel(wsId, proposalId) {
+  try {
+    const params = new URLSearchParams();
+    params.set("wsId", typeof wsId === "string" ? wsId : "");
+    params.set("proposalId", typeof proposalId === "string" ? proposalId : "");
+    const res = await fetch(API + "/proposal-model?" + params.toString());
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || body?.ok !== true) {
+      return { ok: false, error: body?.error || res.status + " " + res.statusText };
+    }
+    return { ok: true, model: body?.model ?? null };
+  } catch (error) {
+    return { ok: false, error: String(error?.message || error) };
+  }
+}
+
+/**
  * 团队意图登记的有界等待窗（add-cosmos-agent-team-toggle 4.1）：autoSend 分支最多等在
  * 这么多毫秒，超时照常放行（`armTeamIntent` 的 AbortController 截止窗）。
  */

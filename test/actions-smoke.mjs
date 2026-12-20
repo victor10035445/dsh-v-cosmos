@@ -1539,6 +1539,85 @@ const button = { name: "审查", prompt: "请使用 /cosmos-review 审查本提�
   assert.equal(arms, 0, "星胚未勾选 → 零登记请求");
 }
 
+/* ── 4h. 点击时刻提案模型解析注入（add-proposal-model-binding 3.3/3.4） ──
+   注入方现读提案返回最终执行模型 → 标记携解析结果（先切后发沿用既有语义）；
+   解析抛错/无结果 → 按钮绑定既有降级；无效绑定在 hero 消费时 toast 显式失败但提交照常。 */
+{
+  const proposalModel = { provider: "proposal-p", model: "proposal-m", reasoningEffort: "high" };
+  const buttonModel = { provider: "button-p", model: "glm-4", reasoningEffort: "low" };
+  const pending = createPendingActionStore();
+  const order = [];
+  let resolveInput = null;
+  const executor = createActionExecutor({
+    pending,
+    createSession: async () => {
+      order.push("create");
+      return "sess-click-model";
+    },
+    openSession: (id) => order.push("open:" + id),
+    closePage: () => order.push("closed"),
+    resolveModel: async (input) => {
+      resolveInput = input;
+      order.push("resolve");
+      await Promise.resolve();
+      return proposalModel;
+    },
+    now: () => 940_000
+  });
+  const clicked = await executor.run({
+    button: { ...button, autoSend: true, model: buttonModel },
+    card
+  });
+  assert.equal(clicked.ok, true, "注入解析器 → 点击成功");
+  assert.deepEqual(order, ["resolve", "create", "open:sess-click-model", "closed"], "先 await 现读解析，再创建会话");
+  assert.equal(resolveInput?.button?.name, button.name, "解析器收到按钮");
+  assert.equal(resolveInput?.card?.dir, card.dir, "解析器收到选中提案卡片");
+  assert.deepEqual(pending.peek().model, proposalModel, "标记携带解析结果 → switchModel 目标 = 提案绑定");
+
+  const sequence = [];
+  const consumed = await consumePendingAction({
+    pending,
+    sessionId: "sess-click-model",
+    draft: clicked.message,
+    switchModel: async (model) => {
+      sequence.push("switch:" + model.provider + "/" + model.model + "/" + model.reasoningEffort);
+      return { ok: false, error: "model unavailable: " + model.model };
+    },
+    submit: () => sequence.push("submit"),
+    notify: (text, isError) => sequence.push({ text, isError }),
+    labels: { switchFailed: "模型切换失败：" }
+  });
+  assert.equal(consumed.status, "submitted", "切换失败不阻断首回合提交");
+  assert.equal(consumed.switched, false);
+  assert.deepEqual(sequence[0], "switch:proposal-p/proposal-m/high", "hero switchModel 目标 = 点击解析结果");
+  assert.equal(sequence[1].isError, true, "无效绑定模型 → toast 显式失败");
+  assert.ok(String(sequence[1].text).includes("model unavailable"), "toast 透出失败原因");
+  assert.equal(sequence[2], "submit", "失败后仍按会话当前模型提交（草稿不丢）");
+  assert.equal(pending.peek(), null, "消费完成清标记");
+
+  /* 解析抛错 / 无结果 / 非法形状 → 按钮绑定既有降级。 */
+  for (const [label, resolveModel] of [
+    ["抛错", () => Promise.reject(new Error("read failed"))],
+    ["无结果", async () => undefined],
+    ["非法形状", async () => ({ provider: "", model: "bad" })]
+  ]) {
+    const store = createPendingActionStore();
+    const fallbackExecutor = createActionExecutor({
+      pending: store,
+      createSession: async () => "sess-fallback",
+      openSession: () => {},
+      resolveModel,
+      now: () => 950_000 + label.length
+    });
+    const fallbackRun = await fallbackExecutor.run({
+      button: { ...button, model: buttonModel },
+      card
+    });
+    assert.equal(fallbackRun.ok, true, "解析" + label + " → 点击不阻断");
+    assert.deepEqual(store.peek().model, buttonModel, "解析" + label + " → 按钮绑定照旧");
+  }
+}
+
 /* ── 6. 零写 openspec 工件（spec「点击不写工件」静态面） ── */
 {
   const source = readFileSync(new URL("../src/actions.mjs", import.meta.url), "utf8");

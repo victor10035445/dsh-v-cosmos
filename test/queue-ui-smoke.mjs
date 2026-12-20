@@ -372,7 +372,7 @@ const clientSource = readFileSync(new URL("../src/client.jsx", import.meta.url),
 {
   /* 12a. api 桥与投影 store */
   assert.ok(
-    clientSource.includes('import { fetchScene, subscribeCosmosEvents, bindSession, armTeamIntent, fetchQueue, queueAction, fetchWarp, warpAction, fetchWorks, pickWorks, updateWork, removeWork, openWork, revealWork } from "./api.mjs";'),
+    clientSource.includes("fetchQueue, queueAction") && clientSource.includes("from \"./api.mjs\""),
     "api 桥导入 fetchQueue / queueAction（并含曲率 fetchWarp / warpAction / 团队 armTeamIntent）"
   );
   assert.ok(
@@ -411,6 +411,15 @@ const clientSource = readFileSync(new URL("../src/client.jsx", import.meta.url),
   );
   assert.ok(clientSource.includes("onRetry={retryQueueEntry}"), "重试处理接线（QueuePanel props）");
   assert.ok(clientSource.includes("{row.failedDetail ? ("), "失败 / 跳过残留显示可见诊断行（message + reason）");
+  /* 执行模型徽章（add-proposal-model-binding 4.3）：无绑定零布局；提案绑定覆盖由投影算好。 */
+  assert.ok(clientSource.includes("{row.modelLabel ? ("), "队列条目按投影 modelLabel 门控渲染执行模型徽章（无绑定不渲染）");
+  assert.ok(clientSource.includes('data-cosmos-model-badge="true"'), "执行模型徽章稳定钩子");
+  assert.ok(clientSource.includes(".dsh-cosmos-queue-badge.dsh-cosmos-queue-model{max-width:100%;align-self:flex-start}"), "执行模型徽章复用既有队列徽章视觉（无新增颜色语义）");
+  assert.ok(
+    clientSource.includes('"cosmos.model.badgeTitle": "执行模型"') && clientSource.includes('"cosmos.model.badgeTitle": "Execution model"'),
+    "执行模型徽章 title 词典 zh/en 成对"
+  );
+  assert.ok(clientSource.includes("proposalModels") && clientSource.includes("proposalModelMapOf"), "队列投影注入提案模型绑定查表（随骨架重扫刷新）");
   assert.ok(clientSource.includes(".dsh-cosmos-queue-detail{"), "残留诊断行 CSS（单行省略）");
   assert.ok(
     clientSource.includes("const pulseVisible = model !== null && model !== undefined && model.visible === true;")

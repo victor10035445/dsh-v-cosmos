@@ -196,6 +196,55 @@ function makeController(options = {}) {
   assert.equal(new Set(ids).size, 2, "每条投递各自铸造 requestId");
 }
 
+/* ── 2a. 点火模型解析注入（add-proposal-model-binding 3.1）：先 await、覆盖按钮、失败兜底 ── */
+{
+  const controller = makeController();
+  const order = [];
+  const originalCreate = controller.create;
+  controller.create = async (...args) => {
+    order.push("create");
+    return await originalCreate(...args);
+  };
+  const resolved = await createQueueDeliverer({
+    sessionController: controller,
+    resolveModel: async (entry) => {
+      order.push("resolve:" + entry.proposalId);
+      await Promise.resolve();
+      return { provider: "proposal-p", model: "proposal-m", reasoningEffort: "max" };
+    }
+  })(entry);
+  assert.deepEqual(resolved, { ok: true, sessionId: "s-1" }, "注入解析成功 → 投递成功");
+  assert.deepEqual(order, ["resolve:add-a", "create"], "resolution is awaited before create/payload delivery");
+  assert.deepEqual(
+    controller.calls[1].args,
+    [{ sessionId: "s-1", provider: "proposal-p", model: "proposal-m", reasoningEffort: "max" }],
+    "selectModel target = 解析结果（覆盖按钮快照）"
+  );
+
+  const fallback = makeController();
+  const rejected = await createQueueDeliverer({
+    sessionController: fallback,
+    resolveModel: () => Promise.reject(new Error("state unreadable"))
+  })(entry);
+  assert.deepEqual(rejected, { ok: true, sessionId: "s-1" }, "解析拒绝 → 不阻断投递、无新失败族");
+  assert.deepEqual(fallback.calls[1].args, [{ sessionId: "s-1", provider: "deepseek", model: "deepseek-chat" }], "解析失败兜底按钮快照");
+
+  const missing = makeController();
+  await createQueueDeliverer({
+    sessionController: missing,
+    resolveModel: () => undefined
+  })({ ...entry, button: { name: "B1", prompt: "执行" } });
+  assert.deepEqual(missing.calls.map((call) => call.method), ["create", "rename", "prompt"], "无解析结果且无按钮绑定 → 零 selectModel");
+
+  const invalidShape = makeController();
+  await createQueueDeliverer({
+    sessionController: invalidShape,
+    resolveModel: () => ({ provider: "", model: "bad" })
+  })(entry);
+  assert.deepEqual(invalidShape.calls[1].args, [{ sessionId: "s-1", provider: "deepseek", model: "deepseek-chat" }], "解析形状非法 → 回落按钮快照");
+  assert.deepEqual(deliverPayloadOf(entry).payload.model, { provider: "deepseek", model: "deepseek-chat" }, "deliverPayloadOf 仍保持原纯函数口径");
+}
+
 /* ── 2b. 显式关联绑定注入（bind-queue-sessions-to-target 1.2）：
        调用时机（rename 之后、prompt 之前、每投递恰一次）/ 失败非阻断（同步与异步）/
        缺省不注入行为逐字不变 / 清单 = 条目目标提案（trim）。 ── */

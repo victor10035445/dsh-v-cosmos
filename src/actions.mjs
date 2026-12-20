@@ -39,6 +39,7 @@
  */
 import { actionButtonVisible, isEmbryoDismissButton } from "./buttons.mjs";
 import { proposalDirOf } from "./panel.mjs";
+import { normalizeModelBinding } from "./proposal-model.mjs";
 
 /** 一次性标记的过期窗口（design D5：约 10s）。 */
 export const PENDING_ACTION_TTL_MS = 10_000;
@@ -93,12 +94,7 @@ export function createActionGate(options = {}) {
  * @returns {{provider: string, model: string, reasoningEffort?: string}|undefined}
  */
 export function buttonModelOf(raw) {
-  if (!raw || typeof raw !== "object") return undefined;
-  const provider = typeof raw.provider === "string" ? raw.provider.trim() : "";
-  const id = typeof raw.model === "string" ? raw.model.trim() : "";
-  if (!provider || !id) return undefined;
-  const effort = typeof raw.reasoningEffort === "string" ? raw.reasoningEffort.trim() : "";
-  return effort ? { provider, model: id, reasoningEffort: effort } : { provider, model: id };
+  return normalizeModelBinding(raw);
 }
 
 /**
@@ -430,6 +426,11 @@ export function createTeamIntentArmer(options = {}) {
  *        `createSession` 成功后、标记登记前调用；autoSend（`submit`）分支等待落地（注入实现
  *        自带的有界超时），float 分支非等待。缺省不登记（老宿主/测试面行为不变）；
  *        降级路径（无新会话 id）MUST 跳过。
+ * @param {(input: {button: object, card: object}) => (unknown | Promise<unknown>)} [options.resolveModel]
+ *        **点击时刻模型解析**（add-proposal-model-binding 3.3）：注入方对选中提案**现读**
+ *        并返回最终执行模型（`提案绑定 ?? 按钮绑定`），`run` 内 await 后作为标记的
+ *        `switchModel` 目标。解析缺失/非法/抛错 → 沿用按钮绑定（`buttonModelOf` 既有降级），
+ *        MUST NOT 阻断点击。缺省不调用（行为与旧配置一致）。
  * @param {(context?: {autoSend?: boolean}) => void} [options.closePage] 按钮
  *        `jumpNewSession !== false` 时调用（关页跳转）；`context.autoSend` 供注入方在
  *        独立窗口「跳转被抑制」时附加如实反馈（MUST NOT 据此承诺自动发送）
@@ -452,6 +453,7 @@ export function createActionExecutor(options = {}) {
   const keepPage = typeof options.keepPage === "function" ? options.keepPage : () => {};
   const notify = typeof options.notify === "function" ? options.notify : () => {};
   const bindSession = typeof options.bindSession === "function" ? options.bindSession : null;
+  const resolveTargetModel = typeof options.resolveModel === "function" ? options.resolveModel : null;
   /* 团队意图登记（add-cosmos-agent-team-toggle 4.1）：等待策略与缺席 toast 由适配器统一。 */
   const armTeam = createTeamIntentArmer({
     armTeamIntent: options.armTeamIntent,
@@ -517,13 +519,24 @@ export function createActionExecutor(options = {}) {
         notify("创建会话不可用（当前宿主未提供）", true);
         return { ok: false, reason: "unavailable" };
       }
-      const model = buttonModelOf(button.model);
+      let model = buttonModelOf(button.model);
       const submit = button.autoSend === true;
       /* 每按钮「执行后跳转」：缺省 = 跳转（旧配置零迁移）。 */
       const jump = button.jumpNewSession !== false;
       if (!gate.enter()) return { ok: false, reason: "busy" };
       let armed = null;
       try {
+        /* 点击时刻现读提案绑定（add-proposal-model-binding 3.3）：提案绑定覆盖按钮绑定；
+           解析失败/无结果沿用既有按钮绑定，不阻断点击链路。 */
+        if (resolveTargetModel !== null) {
+          try {
+            const resolved = await resolveTargetModel({ button, card });
+            const normalized = normalizeModelBinding(resolved);
+            if (normalized !== undefined) model = normalized;
+          } catch {
+            /* 读盘/解析失败按未绑定兜底（按钮绑定照旧） */
+          }
+        }
         if (!canCreateNew) {
           /* 宿主未提供恒新建通道（老宿主）：直接降级，行为 = 今日。 */
           return await fallback(button, card, message, model, submit, jump, "当前宿主未提供新建会话通道");

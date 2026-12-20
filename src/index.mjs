@@ -42,6 +42,10 @@
  *                                 轻帧。持久化 `$DSH_HOME/storages/dsh-v-cosmos.warp.json`；
  *                                 触发沿 = 目标相关动作任务完整结束（关联会话活动计数下降沿），
  *                                 直航走新建会话通道、proto 走既有探索会话直投（零 create）。
+ *  - GET  /api/dsh-v-cosmos/proposal-model?wsId=&proposalId= 点击时刻提案绑定现读
+ *                                 （add-proposal-model-binding）：只读 `.state.json` 的
+ *                                 可选 `model`，宽容归一后返回 `{ok, model}`；缺失/非法 →
+ *                                 `model:null`（解析失败不阻断，按钮绑定照旧）。
  *  - GET/PUT /api/dsh-v-cosmos/config 动作按钮配置（add-cosmos-proposal-actions）：
  *                                 GET 返回 `{status, revision, value, base, user, writable}`
  *                                 （base = 补丁层 entry config，user = 共享存储节，
@@ -278,6 +282,9 @@ import {
    → anonymous（GUI 内嵌窗口 + 本机技能链路可达）；其余 → required（远端无凭据仍 401）。
    判定纯逻辑在 web-auth.mjs（冒烟直测）；本文件只在路由注册对象上声明 auth。 */
 import { routeAuthSelector } from "./web-auth.mjs";
+/* 提案级模型绑定解析（add-proposal-model-binding）：形状容错 + 优先级链唯一实现；
+   宿主只接线读盘回调，v1 无点火期目录校验。 */
+import { readProposalModel, resolveExecutionModel } from "./proposal-model.mjs";
 
 export const name = "dsh-v-cosmos";
 
@@ -1088,12 +1095,25 @@ export function apply(ctx, config, options = {}) {
       }
     });
 
+  /**
+   * 提案模型绑定现读（add-proposal-model-binding 3.2）：读 `<proposalDir>/.state.json` 的
+   * 可选 `model`（读盘失败/非法 → undefined）；与按钮绑定按统一解析函数合并。
+   * 队列投递器、曲率直航投递器与点击现读端点共用这一读面；曲率 proto 投递器显式不接线
+   * （星胚路径零 selectModel）。
+   */
+  const readStateModel = (proposalDir) => readProposalModel(readers.readState, proposalDir);
+  const resolveModelForEntry = (entry) => resolveExecutionModel({
+    proposal: readStateModel(entry?.proposalDir),
+    button: entry?.button?.model
+  });
+
   /** 投递器（失败显式返回原因；MUST NOT 回落前台 hero 通道）。 */
   const deliverQueuedEntry = createQueueDeliverer({
     sessionController: ctx.sessionController,
     agents: ctx.agents,
     logger: ctx.logger ?? null,
-    bindAssociation: bindQueuedSession
+    bindAssociation: bindQueuedSession,
+    resolveModel: resolveModelForEntry
   });
 
   /** 冷读器（重启对账：活体 status 优先 → list 摘要；waiting 恒 false）。 */
@@ -1211,7 +1231,8 @@ export function apply(ctx, config, options = {}) {
     sessionController: ctx.sessionController,
     logger: ctx.logger ?? null,
     bindAssociation: bindQueuedSession,
-    titlePrefix: "曲率"
+    titlePrefix: "曲率",
+    resolveModel: resolveModelForEntry
   });
 
   /** proto 直投器（星胚目标：既有探索会话，零 create/rename/草稿；spike-findings §1.4）。
@@ -2679,6 +2700,27 @@ export function apply(ctx, config, options = {}) {
               }
             }
             json(res, 200, { ok: true, scene: skeleton });
+            return;
+          }
+
+          /* ── 提案模型绑定点击现读（add-proposal-model-binding 3.3）──
+             点击链路在浏览器半区无法直接读盘 → 本只读端点按选中提案现读 `.state.json` 的
+             可选 `model`，宽容归一后返回。缺失/非法 JSON/读盘失败一律 `model:null`（按
+             未绑定兜底，按钮绑定照旧、不阻断点击）；slug 白名单先于任何路径解析。 */
+          if (route === "/proposal-model" && req.method === "GET") {
+            const wsId = (url.searchParams.get("wsId") ?? "").trim();
+            const proposalId = (url.searchParams.get("proposalId") ?? "").trim();
+            const workspacePath = workspacePathOf(wsId);
+            if (!workspacePath) {
+              json(res, 404, { error: "workspace/unknown" });
+              return;
+            }
+            if (!isDismissableSlug(proposalId)) {
+              json(res, 400, { error: "invalid" });
+              return;
+            }
+            const model = readStateModel(proposalDirPath(workspacePath, proposalId));
+            json(res, 200, { ok: true, model: model ?? null });
             return;
           }
 

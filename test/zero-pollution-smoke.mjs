@@ -121,10 +121,26 @@ try {
     console.log("zero-pollution-smoke: section B skipped（openspec CLI 不可用——渲染端零依赖，跳过 CLI 断言）");
   } else {
     /* 注入契约文件：提案目录内 .state.json + 根级 pending-changes/ 一条目。 */
-    writeFileSync(join(changesDir2, "add-demo", ".state.json"), JSON.stringify({ version: 1, state: "reviewed", setBy: "cosmos-review", at: 123 }));
+    writeFileSync(join(changesDir2, "add-demo", ".state.json"), JSON.stringify({
+      version: 1,
+      state: "reviewed",
+      setBy: "cosmos-review",
+      at: 123,
+      model: { provider: "deepseek", model: "deepseek-chat", reasoningEffort: "high" }
+    }));
     mkdirSync(join(wsRoot2, "openspec", "pending-changes"), { recursive: true });
-    writeFileSync(join(wsRoot2, "openspec", "pending-changes", "explore-ui.json"), JSON.stringify({ name: "explore-ui", by: "cosmos-explore", at: 456 }));
-    writeFileSync(join(wsRoot2, "openspec", "pending-changes", "add-demo.json"), JSON.stringify({ name: "add-demo", by: "cosmos-explore", at: 789 })); // 同名目录 → 渲染端忽略
+    writeFileSync(join(wsRoot2, "openspec", "pending-changes", "explore-ui.json"), JSON.stringify({
+      name: "explore-ui",
+      by: "cosmos-explore",
+      at: 456,
+      model: { provider: "deepseek", model: "deepseek-chat" }
+    }));
+    writeFileSync(join(wsRoot2, "openspec", "pending-changes", "add-demo.json"), JSON.stringify({
+      name: "add-demo",
+      by: "cosmos-explore",
+      at: 789,
+      model: { provider: "deepseek", model: "deepseek-chat" }
+    })); // 同名目录 → 渲染端忽略
 
     const withContract = openspecListJson(wsRoot2);
     assert.ok(withContract !== null, "契约文件存在时 openspec list 仍成功");
@@ -180,6 +196,7 @@ try {
     assert.equal(scanned.stars.length, 1);
     assert.equal(scanned.stars[0].lifecycle, "reviewed", ".state.json → lifecycle=reviewed");
     assert.equal(scanned.stars[0].setBy, "cosmos-review");
+    assert.deepEqual(scanned.stars[0].model, { provider: "deepseek", model: "deepseek-chat", reasoningEffort: "high" }, ".state.json 可选 model 正常投影");
     assert.deepEqual(scanned.pending, [{ name: "explore-ui", by: "cosmos-explore", at: 456, sessionId: null }], "同名目录锚点剔除，孤儿锚点保留（旧锚点 sessionId → null）");
   }
 } finally {
@@ -227,9 +244,20 @@ try {
   mkdirSync(join(changesDir3, "add-demo"), { recursive: true });
   writeFileSync(join(changesDir3, "add-demo", "proposal.md"), "# Demo\n");
   writeFileSync(join(changesDir3, "add-demo", "tasks.md"), "- [x] one\n- [ ] two");
-  writeFileSync(join(changesDir3, "add-demo", ".state.json"), JSON.stringify({ version: 1, state: "reviewed", setBy: "cosmos-review", at: 123 }));
+  writeFileSync(join(changesDir3, "add-demo", ".state.json"), JSON.stringify({
+    version: 1,
+    state: "reviewed",
+    setBy: "cosmos-review",
+    at: 123,
+    model: { provider: "deepseek", model: "deepseek-chat", reasoningEffort: "high" }
+  }));
   mkdirSync(join(wsRoot3, "openspec", "pending-changes"), { recursive: true });
-  writeFileSync(join(wsRoot3, "openspec", "pending-changes", "explore-ui.json"), JSON.stringify({ name: "explore-ui", by: "cosmos-explore", at: 456 }));
+  writeFileSync(join(wsRoot3, "openspec", "pending-changes", "explore-ui.json"), JSON.stringify({
+    name: "explore-ui",
+    by: "cosmos-explore",
+    at: 456,
+    model: { provider: "deepseek", model: "deepseek-chat" }
+  }));
 
   const beforeTree = hashTree(join(wsRoot3, "openspec"));
   const listBefore = openspecOutput(wsRoot3, "openspec list --json");
@@ -562,4 +590,3 @@ function stubJsonReq(method, url, body) {
     }
   };
 }
-

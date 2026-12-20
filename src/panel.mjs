@@ -60,6 +60,7 @@
  */
 
 import { embryoGroupsOf, relativeTime, starPlanetIdsOf } from "./merge.mjs";
+import { modelBadgeLabel, normalizeModelBinding, resolveExecutionModel } from "./proposal-model.mjs";
 
 /** 可列出的**正式提案**生命周期（proto 星胚走独立合并卡片路径，见 `embryoKeyOf`）。 */
 const LISTABLE_LIFECYCLE = new Set(["created", "reviewed", "executed"]);
@@ -96,6 +97,40 @@ export function proposalDirOf(wsPath, name) {
 /** 选中键（跨工作区唯一：同一提案名可同时存在于两个工作区）。 */
 export function proposalKeyOf(wsId, name) {
   return String(wsId ?? "") + "\u0000" + String(name ?? "");
+}
+
+/**
+ * 合并场景 → 提案模型绑定查表（`proposalKeyOf(wsId, id)` → 规范化 model）。
+ * 队列 / 曲率条目的模型徽章在**投影时刻**用这张内存表求值（不写任何持久化存储）；
+ * 骨架重扫带来新的 star.model 后，客户端重建本表即可刷新徽章。
+ * @param {object|null} scene mergeScene 产物
+ * @returns {Map<string, {provider: string, model: string, reasoningEffort?: string}>}
+ */
+export function proposalModelMapOf(scene) {
+  const map = new Map();
+  for (const ws of Array.isArray(scene?.workspaces) ? scene.workspaces : []) {
+    const wsId = typeof ws?.id === "string" ? ws.id : "";
+    if (!wsId) continue;
+    for (const star of Array.isArray(ws?.stars) ? ws.stars : []) {
+      const id = typeof star?.id === "string" && star.id ? star.id : "";
+      if (!id) continue;
+      const model = normalizeModelBinding(star?.model);
+      if (model !== undefined) map.set(proposalKeyOf(wsId, id), model);
+    }
+  }
+  return map;
+}
+
+/** 选项中的提案模型表读取（Map 或普通对象均可；缺省/畸形 → 未绑定）。 */
+function proposalModelOfMap(proposalModels, wsId, proposalId) {
+  if (!proposalModels || (typeof proposalModels !== "object" && typeof proposalModels !== "function")) return undefined;
+  const key = proposalKeyOf(wsId, proposalId);
+  try {
+    if (typeof proposalModels.get === "function") return proposalModels.get(key);
+    return proposalModels[key];
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -312,6 +347,7 @@ export function projectPanel(scene, options = {}) {
          数字对，`y = 0`（无 tasks 文件 / 空清单）→ progress null——与 `x/y` 文本徽标的
          可见性门控（`tasks[1] > 0`）同口径，UI 侧零二次推导。 */
       const tasks = [Number(star?.tasks?.[0]) || 0, Number(star?.tasks?.[1]) || 0];
+      const model = normalizeModelBinding(star?.model);
       const card = {
         key: proposalKeyOf(wsId, id),
         id,
@@ -329,7 +365,11 @@ export function projectPanel(scene, options = {}) {
            （keep-embryo-active-while-exploring 2.2：由锚点探索会话状态推导，见下方星胚
            卡），本条只服务正式提案卡。 */
         act: Number(star?.act) || 0,
-        dir: proposalDirOf(wsPath, id)
+        dir: proposalDirOf(wsPath, id),
+        /* 提案级执行模型（add-proposal-model-binding 4.2）：规范化只读投影 + 徽章文本；
+           未绑定 / 非法形状 → null（UI 不渲染任何占位徽章）。 */
+        model: model ?? null,
+        modelLabel: modelBadgeLabel(model)
       };
       cardOfStar.set(star, card);
       total++;
@@ -1207,12 +1247,17 @@ function stopReasonLabelOf(reason, labels) {
  * @param {boolean} paused 队列暂停态（重试 title 的推进免责语境：暂停态需点继续）
  * @param {Record<string, string>|null} [stopLabels] 停机原因族文案覆盖
  * @param {{dependency?: string, repair?: string}|null} [waitLabels] 依赖等待文案覆盖
+ * @param {Map<string, object>|Record<string, object>|null} [proposalModels] 提案模型绑定查表
  * @returns {object}
  */
-function queueRowOf(entry, index, entries, wsId, now, paused = false, stopLabels = null, waitLabels = null) {
+function queueRowOf(entry, index, entries, wsId, now, paused = false, stopLabels = null, waitLabels = null, proposalModels = null) {
   const id = typeof entry?.id === "string" ? entry.id : "";
   const proposalId = typeof entry?.proposalId === "string" ? entry.proposalId : "";
   const buttonName = typeof entry?.buttonName === "string" ? entry.buttonName : "";
+  const resolvedModel = resolveExecutionModel({
+    proposal: proposalModelOfMap(proposalModels, wsId, proposalId),
+    button: entry?.buttonModel !== undefined ? entry.buttonModel : entry?.button?.model
+  });
   const state = queueStateOf(entry);
   const subState = typeof entry?.subState === "string" ? entry.subState : null;
   const badge = queueBadgeOf(entry, waitLabels);
@@ -1278,7 +1323,10 @@ function queueRowOf(entry, index, entries, wsId, now, paused = false, stopLabels
     retryTitle,
     orderTitle,
     rowTitle: rowParts.join(" · "),
-    failedDetail
+    failedDetail,
+    /* 执行模型徽章（投影时刻求值：提案绑定 ?? 按钮绑定；皆无 → null，UI 不渲染）。 */
+    model: resolvedModel ?? null,
+    modelLabel: modelBadgeLabel(resolvedModel)
   };
 }
 
@@ -1303,6 +1351,7 @@ function queueRowOf(entry, index, entries, wsId, now, paused = false, stopLabels
  * @param {number} [options.now] 当前时刻（入队相对时间；缺省 Date.now()）
  * @param {Record<string, string>|null} [options.stopLabels] 停机原因族文案覆盖
  * @param {{dependency?: string, repair?: string}|null} [options.waitLabels] 依赖等待文案覆盖
+ * @param {Map<string, object>|Record<string, object>|null} [options.proposalModels] 提案模型绑定查表（proposalKeyOf → model）
  * @returns {{
  *   visible: boolean, wsId: string, paused: boolean,
  *   counts: {total: number, queued: number, launching: number, executing: number, failed: number, skipped: number, active: number},
@@ -1320,7 +1369,8 @@ export function projectQueuePanel(options = {}) {
   const entries = Array.isArray(queue?.entries) ? queue.entries : [];
   const paused = queue?.paused === true;
   const waitLabels = waitLabelsOf(options);
-  const rows = entries.map((entry, index) => queueRowOf(entry, index, entries, wsId, now, paused, stopLabelsOf(options), waitLabels));
+  const proposalModels = options?.proposalModels ?? null;
+  const rows = entries.map((entry, index) => queueRowOf(entry, index, entries, wsId, now, paused, stopLabelsOf(options), waitLabels, proposalModels));
   const waiting = entries.some((entry) => queueStateOf(entry) === "executing" && entry?.subState === "waiting");
   const running = entries.some((entry) => {
     const state = queueStateOf(entry);
@@ -1556,13 +1606,20 @@ function warpEntryDetailOf(entry, labels = null) {
 }
 
 /** 单行装配（UI 零二次推导）。 */
-function warpRowOf(entry, wsId, now, stopLabels = null, waitLabels = null) {
+function warpRowOf(entry, wsId, now, stopLabels = null, waitLabels = null, proposalModels = null) {
   const id = typeof entry?.id === "string" ? entry.id : "";
   const targetKey = typeof entry?.targetKey === "string" ? entry.targetKey : "";
   const targetKind = entry?.targetKind === "embryo" ? "embryo" : "proposal";
   const targetLabel = typeof entry?.targetLabel === "string" && entry.targetLabel ? entry.targetLabel : targetKey;
   const buttonName = typeof entry?.buttonName === "string" ? entry.buttonName : "";
   const rule = entry?.rule === "queue" ? "queue" : "direct";
+  /* 星胚目标走 proto 直投（零 selectModel，探索会话模型不动）：不显示任何执行模型徽章。 */
+  const resolvedModel = targetKind === "embryo"
+    ? undefined
+    : resolveExecutionModel({
+      proposal: proposalModelOfMap(proposalModels, wsId, targetKey),
+      button: entry?.buttonModel !== undefined ? entry.buttonModel : entry?.button?.model
+    });
   const state = warpStateOf(entry);
   const subState = typeof entry?.subState === "string" ? entry.subState : null;
   const badge = warpBadgeOf(entry, waitLabels);
@@ -1599,7 +1656,10 @@ function warpRowOf(entry, wsId, now, stopLabels = null, waitLabels = null) {
     failedDetail,
     anchorSlugs: Array.isArray(entry?.anchorSlugs)
       ? entry.anchorSlugs.filter((slug) => typeof slug === "string" && slug)
-      : []
+      : [],
+    /* 执行模型徽章（提案目标同脉冲口径；星胚目标豁免，恒 null）。 */
+    model: resolvedModel ?? null,
+    modelLabel: modelBadgeLabel(resolvedModel)
   };
 }
 
@@ -1611,6 +1671,7 @@ function warpRowOf(entry, wsId, now, stopLabels = null, waitLabels = null) {
  * @param {number} [options.now]
  * @param {Record<string, string>|null} [options.stopLabels] 停机原因族文案覆盖
  * @param {{dependency?: string, repair?: string}|null} [options.waitLabels] 依赖等待文案覆盖
+ * @param {Map<string, object>|Record<string, object>|null} [options.proposalModels] 提案模型绑定查表（proposalKeyOf → model）
  * @returns {{
  *   visible: boolean, wsId: string, paused: boolean,
  *   counts: {total: number, grayed: number, ready: number, launching: number,
@@ -1626,7 +1687,8 @@ export function projectWarpPanel(options = {}) {
   const warp = warpQueueOf(options?.warp, wsId);
   const entries = Array.isArray(warp?.entries) ? warp.entries : [];
   const waitLabels = waitLabelsOf(options);
-  const rows = entries.map((entry) => warpRowOf(entry, wsId, now, stopLabelsOf(options), waitLabels));
+  const proposalModels = options?.proposalModels ?? null;
+  const rows = entries.map((entry) => warpRowOf(entry, wsId, now, stopLabelsOf(options), waitLabels, proposalModels));
   const waiting = entries.some((entry) => warpStateOf(entry) === "executing" && entry?.subState === "waiting");
   const running = entries.some((entry) => {
     const state = warpStateOf(entry);

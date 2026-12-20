@@ -487,6 +487,79 @@ try {
   }
 
 
+  /* ── 提案级模型绑定：/scene 投影 + 点击现读端点（add-proposal-model-binding 3.3/3.4/4.1） ──
+     写 `.state.json` 可选 model → 现读端点立即返回；fs.watch 防抖重扫后骨架 star.model
+     更新（徽章随骨架刷新）；改绑、读盘失败、非法 slug/未知工作区守卫逐步断言。 */
+  {
+    const statePath = join(wsRoot, "openspec", "changes", "add-demo", ".state.json");
+    const modelA = { provider: "deepseek", model: "deepseek-chat", reasoningEffort: "high" };
+    const modelB = { provider: "glm", model: "glm-4.6" };
+    writeFileSync(statePath, JSON.stringify({
+      version: 1, state: "reviewed", setBy: "cosmos-review", at: 1801, model: modelA
+    }));
+
+    const fresh = captureJson();
+    await capturedHandler({
+      method: "GET",
+      url: "/api/dsh-v-cosmos/proposal-model?wsId=ws1&proposalId=add-demo"
+    }, fresh.res);
+    assert.equal(fresh.status, 200, "GET /proposal-model 200");
+    assert.deepEqual(fresh.body, { ok: true, model: modelA }, "点击现读端点返回规范化提案绑定");
+
+    await sleep(3000); // fs.watch 防抖重扫（模型变化纳入骨架指纹）
+    const sceneWithModel = captureJson();
+    await capturedHandler({ method: "GET", url: "/api/dsh-v-cosmos/scene" }, sceneWithModel.res);
+    const starWithModel = sceneWithModel.body.scene.workspaces
+      .find((w) => w.id === "ws1").stars.find((s) => s.id === "add-demo");
+    assert.deepEqual(starWithModel.model, modelA, "骨架恒星投影可选 model");
+
+    /* 改绑即时现读（即使骨架防抖尚未重扫，点击链路读到新值），随后骨架重扫刷新。 */
+    writeFileSync(statePath, JSON.stringify({
+      version: 1, state: "reviewed", setBy: "cosmos-review", at: 1801, model: modelB
+    }));
+    const rebound = captureJson();
+    await capturedHandler({
+      method: "GET",
+      url: "/api/dsh-v-cosmos/proposal-model?wsId=ws1&proposalId=add-demo"
+    }, rebound.res);
+    assert.deepEqual(rebound.body, { ok: true, model: modelB }, "改绑后现读端点立即返回新值");
+    await sleep(3000);
+    const sceneRebound = captureJson();
+    await capturedHandler({ method: "GET", url: "/api/dsh-v-cosmos/scene" }, sceneRebound.res);
+    const starRebound = sceneRebound.body.scene.workspaces
+      .find((w) => w.id === "ws1").stars.find((s) => s.id === "add-demo");
+    assert.deepEqual(starRebound.model, modelB, "改绑 → 骨架重扫 → star.model 刷新（面板徽章同源）");
+
+    /* 读盘失败/非法 JSON/未绑定 → model:null（200，不阻断点击；按钮绑定由调用方兜底）。 */
+    writeFileSync(statePath, "{broken", "utf8");
+    const unreadable = captureJson();
+    await capturedHandler({
+      method: "GET",
+      url: "/api/dsh-v-cosmos/proposal-model?wsId=ws1&proposalId=add-demo"
+    }, unreadable.res);
+    assert.equal(unreadable.status, 200, "读盘失败仍有 200 兜底");
+    assert.deepEqual(unreadable.body, { ok: true, model: null }, "非法 JSON → model:null");
+    const absentProposal = captureJson();
+    await capturedHandler({
+      method: "GET",
+      url: "/api/dsh-v-cosmos/proposal-model?wsId=ws1&proposalId=add-absent"
+    }, absentProposal.res);
+    assert.deepEqual(absentProposal.body, { ok: true, model: null }, "提案目录缺失 → model:null");
+
+    const badSlug = captureJson();
+    await capturedHandler({
+      method: "GET",
+      url: "/api/dsh-v-cosmos/proposal-model?wsId=ws1&proposalId=..%2Fevil"
+    }, badSlug.res);
+    assert.equal(badSlug.status, 400, "路径穿越 slug → 400（白名单先于路径解析）");
+    const unknownWs = captureJson();
+    await capturedHandler({
+      method: "GET",
+      url: "/api/dsh-v-cosmos/proposal-model?wsId=ghost&proposalId=add-demo"
+    }, unknownWs.res);
+    assert.equal(unknownWs.status, 404, "未知工作区 → 404");
+  }
+
   /* ── 未知路由 404 ── */
   const nfRes = captureJson();
   await capturedHandler({ method: "GET", url: "/api/dsh-v-cosmos/nope" }, nfRes.res);

@@ -697,6 +697,110 @@ function emitTurnEnd(ctx, sessionId, reason) {
   assert.deepEqual(afterClear.queues.ws1.entries, [], "清空后无条目");
 }
 
+/* ── 8. 提案级模型绑定点火现读（add-proposal-model-binding 3.2/3.4）： ──
+      提案绑定覆盖按钮快照、排队中改绑下一次点火生效、读盘失败回落按钮、
+      无效绑定模型经既有 selectModel 失败语义显式 model-unavailable。 */
+{
+  const statePath = join(proposalDir, ".state.json");
+  const writeState = (state) => writeFileSync(statePath, JSON.stringify(state));
+
+  /* 8a. 覆盖 + 排队中改绑：入队快照按钮 glm；点火时现读提案绑定 M2（不是入队时 M1）。 */
+  {
+    writeState({
+      version: 1,
+      state: "created",
+      setBy: "test",
+      at: 1,
+      model: { provider: "proposal-p", model: "m1", reasoningEffort: "high" }
+    });
+    const controller = makeSessionController({ sessionId: "session-binding" });
+    boot({
+      sessionController: controller,
+      buttons: [buttonConfig("Bound", { model: { provider: "button-p", model: "glm-4", reasoningEffort: "low" } })]
+    });
+    assert.equal((await postJson("/queue/pause", { wsId: "ws1" })).body.paused, true, "暂停以定位 queued 窗口");
+    const enqueued = await postJson("/queue/enqueue", { wsId: "ws1", proposalId: "add-a", buttonName: "Bound" });
+    assert.equal(enqueued.status, 200, "绑定按钮入队 200");
+    assert.equal(controller.calls.length, 0, "暂停态零投递");
+    writeState({
+      version: 1,
+      state: "created",
+      setBy: "test",
+      at: 1,
+      model: { provider: "proposal-p", model: "m2" }
+    });
+    assert.equal((await postJson("/queue/resume", { wsId: "ws1" })).status, 200, "恢复推进 200");
+    await sleep(40);
+    const snapshot = await queueOfQueueApi();
+    assert.equal(snapshot.queues.ws1.entries[0].state, "executing", "点火后 executing");
+    const modelCall = controller.calls.find((call) => call.method === "selectModel");
+    assert.ok(modelCall, "selectModel 已调用");
+    assert.deepEqual(
+      modelCall.args,
+      [{ sessionId: "session-binding", provider: "proposal-p", model: "m2" }],
+      "排队期间改绑 → 点火现读 M2 覆盖按钮快照（无需重新入队）"
+    );
+    assert.deepEqual(
+      controller.calls.map((call) => call.method),
+      ["create", "selectModel", "rename", "prompt"],
+      "投递链形状不变：create → selectModel → rename → prompt"
+    );
+    assert.equal("model" in (snapshot.queues.ws1.entries[0] ?? {}), false, "对外条目不因解析新增持久字段（派生 buttonModel 非模型快照字段）");
+  }
+
+  /* 8b. 读盘失败（JSON 非法）→ 按提案未绑定兜底，按钮快照 glm 照旧，不阻断投递。 */
+  {
+    writeFileSync(statePath, "{broken", "utf8");
+    const controller = makeSessionController({ sessionId: "session-fallback" });
+    boot({
+      sessionController: controller,
+      buttons: [buttonConfig("Fallback", { model: { provider: "button-p", model: "glm-4", reasoningEffort: "low" } })]
+    });
+    await postJson("/queue/pause", { wsId: "ws1" });
+    assert.equal((await postJson("/queue/enqueue", { wsId: "ws1", proposalId: "add-a", buttonName: "Fallback" })).status, 200, "兜底按钮入队 200");
+    await postJson("/queue/resume", { wsId: "ws1" });
+    await sleep(40);
+    const snapshot = await queueOfQueueApi();
+    assert.equal(snapshot.queues.ws1.entries[0].state, "executing", "读盘失败不阻断投递");
+    assert.deepEqual(
+      controller.calls.find((call) => call.method === "selectModel")?.args,
+      [{ sessionId: "session-fallback", provider: "button-p", model: "glm-4", reasoningEffort: "low" }],
+      "提案状态不可读 → 回落按钮快照模型"
+    );
+    assert.equal(snapshot.queues.ws1.paused, false, "读盘失败不触发新失败族/不暂停");
+  }
+
+  /* 8c. 无效绑定模型 → selectModel 以该模型调用并失败 → failed/model-unavailable。 */
+  {
+    writeState({
+      version: 1,
+      state: "created",
+      setBy: "test",
+      at: 1,
+      model: { provider: "ghost-p", model: "ghost-model" }
+    });
+    const controller = makeSessionController({ sessionId: "session-invalid" });
+    const select = controller.selectModel;
+    controller.selectModel = async (...args) => {
+      await select(...args);
+      if (args[0]?.model === "ghost-model") throw new Error("unknown model: ghost-model");
+      return { selected: true };
+    };
+    boot({ sessionController: controller, buttons: [buttonConfig("NoModelButton")] });
+    await postJson("/queue/pause", { wsId: "ws1" });
+    assert.equal((await postJson("/queue/enqueue", { wsId: "ws1", proposalId: "add-a", buttonName: "NoModelButton" })).status, 200, "按钮无模型也可入队");
+    await postJson("/queue/resume", { wsId: "ws1" });
+    await sleep(40);
+    const snapshot = await queueOfQueueApi();
+    const failed = snapshot.queues.ws1.entries[0];
+    assert.equal(failed.state, "failed", "无效提案绑定模型 → 条目 failed");
+    assert.equal(failed.reason, "model-unavailable", "失败原因沿用既有 model-unavailable（无新失败族）");
+    assert.ok(failed.message.includes("ghost-model"), "失败说明透出模型名");
+    assert.equal(snapshot.queues.ws1.paused, true, "投递失败暂停队列");
+    assert.deepEqual(controller.calls.map((call) => call.method), ["create", "selectModel"], "模型失败即止（不继续 rename/prompt）");
+  }
+}
+
 /* ── 收尾：注销工作区并拉一次 scene 摘除 fs.watch（Windows 删除监视目录安全） ── */
 workspaces.length = 0;
 await getJson("/api/dsh-v-cosmos/scene");

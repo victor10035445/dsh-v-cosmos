@@ -21,11 +21,14 @@ metadata:
    后台任务）均已返回终态（完成或中断）」；存在未返回子任务时 MUST 推迟写入，至
    全部返回后、主会话最终回复前的最后一步执行。tasks 全部勾选是写入 `executed`
    的必要条件而非充分条件；
-4. 写入（或保持）`openspec/changes/<name>/.state.json`：
-   `{ "version": 1, "state": "<目标态>", "setBy": "cosmos-review", "at": <epoch 毫秒> }`；
+4. 写入（或保持）`openspec/changes/<name>/.state.json` 时 MUST **读改写**（CONTRACT §2 写入
+   保留纪律）：先读现有合法 JSON 对象作底稿，仅更新 `state` / `setBy` / `at` 三个字段
+   （`state`: 目标态，`setBy`: `"cosmos-review"`，`at`: epoch 毫秒）；**其余既有键（尤其
+   `model`）原样保留**，不得固定四键覆盖写、不得新增/改写/删除 `model`。缺失/非法现有文件
+   按「当前为 created」从 `{ "version": 1 }` 起读改写构造；
 5. **只进不退**：写入前先读当前 `state`——目标态不高于当前态时文件保持不变
    （如已为 `executed` 则不动）；显式降级仅在用户明确要求时执行；
-6. 缺失/非法的现有文件按「当前为 created」对待（写入目标态）；
+6. 缺失/非法的现有文件按「当前为 created」对待（从 `{ "version": 1, "state": "<目标态>", "setBy": "cosmos-review", "at": <epoch 毫秒> }` 写入目标态；合法文件中既有 `model` 等键必须随读改写保留）；
 7. **写入者收敛**：状态回填（reviewed / executed）是分发任务的主会话专属动作，
    子会话 MUST NOT 执行本步骤（其完成信号 = 勾选 tasks.md 与返回报告）。
 

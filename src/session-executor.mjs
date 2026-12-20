@@ -23,6 +23,7 @@
 
 import { randomUUID } from "node:crypto";
 import { assembleEmbryoMessage, assembleMessage } from "./message.mjs";
+import { normalizeModelBinding } from "./proposal-model.mjs";
 
 /** 队列标题组装上限（码点；宿主 rename 另按字节预算保头截尾，装饰性失败不阻断投递）。 */
 export const SESSION_TITLE_MAX_CHARS = 400;
@@ -125,12 +126,18 @@ export function deliverPayloadOf(entry, titlePrefix = "队列") {
  *        才调用，空则跳过）。`workspaceId` 是条目工作区 id（宿主半区据此解析工作区**路径**）。
  *        同步/异步失败一律吞掉 + logger warn（不产生新失败原因族）。缺省 = 不绑定。
  * @param {string} [options.titlePrefix] 会话标题前缀（缺省「队列」；曲率直航传「曲率」）
+ * @param {(entry: object) => (unknown | Promise<unknown>)} [options.resolveModel]
+ *        点火时刻模型解析注入面（add-proposal-model-binding 3.1）：每次 deliver 在组 payload
+ *        前 await 调用；返回值按统一形状容错归一（提案绑定覆盖按钮快照）。缺失/非法/抛错
+ *        → 沿用 `entry.button.model`；两者皆无 → 不调用 selectModel。解析失败 MUST NOT
+ *        阻断投递、MUST NOT 产生新失败原因族。曲率 proto 投递器不使用本选项（星胚豁免）。
  * @returns {(entry: object) => Promise<object>}
  */
 export function createQueueDeliverer(options = {}) {
   const sessionController = options.sessionController ?? null;
   const logger = options.logger ?? null;
   const bindAssociation = typeof options.bindAssociation === "function" ? options.bindAssociation : null;
+  const resolveModel = typeof options.resolveModel === "function" ? options.resolveModel : null;
   const titlePrefix = typeof options.titlePrefix === "string" && options.titlePrefix ? options.titlePrefix : "队列";
   /* 工厂建立时探测一次：服务缺席/方法残缺 → 每条投递零请求显式失败（不抛穿调度器）。 */
   const missing = missingMembersOf(sessionController, REQUIRED_SESSION_METHODS);
@@ -142,9 +149,25 @@ export function createQueueDeliverer(options = {}) {
         message: `会话服务不可用（sessionController 缺少命令方法：${missing.join("/")}）`
       };
     }
+    /* 点火时刻现读解析（add-proposal-model-binding 3.1）：先 await 解析，再组 payload。
+       任何解析异常一律吞掉 → 按未绑定兜底（按钮快照模型照旧），不新增失败原因族。 */
+    let resolvedModel;
+    if (resolveModel !== null) {
+      try {
+        resolvedModel = await resolveModel(entry);
+      } catch {
+        resolvedModel = undefined;
+      }
+    }
     const built = deliverPayloadOf(entry, titlePrefix);
     if (built.ok !== true) return built;
-    const { workspaceId, title, text, model } = built.payload;
+    /* deliverPayloadOf 保持纯函数与既有键序；这里只覆盖 model（归一后的最终执行模型）：
+       提案绑定优先，无合法解析结果时回落按钮快照；两者皆无则移除 model 键（零切换）。 */
+    const payload = { ...built.payload };
+    const model = normalizeModelBinding(resolvedModel) ?? normalizeModelBinding(entry?.button?.model);
+    if (model !== undefined) payload.model = model;
+    else delete payload.model;
+    const { workspaceId, title, text } = payload;
 
     let created;
     try {

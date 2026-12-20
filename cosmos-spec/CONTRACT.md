@@ -37,6 +37,32 @@
 | `state` | 字符串枚举 | MUST 为 `"created" \| "reviewed" \| "executed"` 之一 |
 | `setBy` | 字符串 | 写入者标识（技能名，如 `cosmos-ff-change` / `cosmos-review` / `cosmos-apply-change`） |
 | `at` | 数字 | 写入时刻 epoch 毫秒 |
+| `model` | 对象（**可选**） | 提案级执行模型绑定：`{ provider, model, reasoningEffort? }`（`provider` / `model` 非空字符串；`reasoningEffort` 可选非空字符串，缺省不落 effort 键）。形状/容错唯一定义点 = `cosmos-proposal-model`「提案模型绑定与点火解析契约」；缺省不落键，旧文件零迁移，非法形状按无键处理。写明提案执行模型的**持久载体**（点火时刻现读；与按钮绑定同构） |
+
+**`model` 读取容错**（add-proposal-model-binding）：`model` 非对象（数组/字符串/数字/null）、缺
+`provider` 或 `model` 字段、或任一为空串/纯空白 → 读取方一律按**未绑定**处理（`SHALL NOT`
+抛错、`version`/`state`/`setBy`/`at` 等其余字段照常生效）；`reasoningEffort` 非非空字符串
+（含数字/对象/空串）→ **仅丢弃 effort 键、保留模型**。解析优先级恒为
+`提案绑定 ?? 按钮绑定 ?? 跟随会话默认`；v1 不做点火期目录校验。
+
+**`model` 写入纪律**：持久化的 `model` 键由 ff 技能接力（见下）或用户手工编辑写入；explore
+技能按 §3 模型策略写入锚点建议。状态推进写入方（`cosmos-review` / `cosmos-apply-change` 及
+任何后续 `setBy` 写入）对本键**恒只读携带**，MUST NOT 新增、改写或删除既有的 `model` 值；
+渲染端与解析消费方对该键恒只读（「渲染端不以推导方式写契约文件」红线不变）。
+
+**状态写入保留纪律（读改写）**（add-proposal-model-binding，审阅修订）：任何状态推进写入
+（`cosmos-review` / `cosmos-apply-change` 及后续技能）MUST 先读现有 `.state.json`——合法
+JSON 对象即为写入底稿——仅更新 `state` / `setBy` / `at` 三个字段，**其余既有键（尤其
+`model`）原样保留**（不重排、不改写、不丢失）；缺失/非法现有文件按「当前为 created」从
+`{ version: 1 }` 起读改写构造并写入目标态。禁止固定四键覆盖写：否则首次状态回填会静默
+抹掉 ff 接力落地的 `model` 绑定。
+
+**ff 接力步骤（锚点 → `.state.json`）**：ff 技能创建提案成功、需写入 `created` 状态时，
+SHALL 先读同名锚点 `openspec/pending-changes/<name>.json`——锚点 `model` 为该流程**唯一
+来源**：合法 `model` → 与 `created` 状态写入同节点转写进 `.state.json` 的 `model` 键；
+锚点无该键或该键非法 → `.state.json` 不落 `model` 键、其余照常（非法时回复注明「模型绑定
+未承接」）；接力完成后锚点仍按 §6 路径（一）删除。若 `.state.json` 已存在合法文件则按
+只进不退保持不变（不重写既有状态/绑定）。
 
 ## 3. 文件二：待创建锚点 `pending-changes/`
 
@@ -54,9 +80,17 @@
 | `at` | 数字 | 建议时刻 epoch 毫秒 |
 | `sessionId` | 字符串（**可选**） | 写入该锚点的**会话 id**（`$env:DSH_SESSION_ID`）：与锚点写入同为会话动作，供渲染端把同一探索会话的多个锚点归并为一张星胚卡片。缺失 / 空值 / 非字符串 → 读取方按「无关联」处理（各自成卡），SHALL NOT 抛错 |
 | `requires` | 数组（**可选**） | 前置依赖声明 `[{ slug, state }]`：`slug` 为同工作区内前置提案 slug（非空字符串），`state` 为目标状态枚举 `"created" \| "reviewed" \| "executed"`（`"proto"` MUST NOT 作为依赖目标——依赖未点燃提案无守卫意义）。形状、枚举与容错归一化的**唯一定义点** = `cosmos-proposal-dependency`「依赖声明 schema 与容错归一化」；缺省不落键（存储最小形），非法（非数组 / 任一非法条目 / 同 slug 重复）→ 读取方按**无声明**处理，SHALL NOT 抛错；旧锚点零迁移 |
+| `model` | 对象（**可选**） | **执行模型建议**：`{ provider, model, reasoningEffort? }`（非空字符串，`reasoningEffort` 可选非空字符串，缺省不落键）；探索期按 §3 模型策略写入，是 ff 接力的**唯一来源**（锚点随点燃删除）。explore 仅在用户明确执行模型需求或探索讨论得出明确模型结论时落键；用户无特别需求 MUST NOT 落键（存储最小形）；写入前 MUST 自查形状，非法不落盘；读取方按 §2 `model` 读取容错口径处理（非对象/缺键/空串 → 未绑定，SHALL NOT 抛错） |
 
 写入纪律：explore 技能写锚点时 SHOULD 携带 `sessionId`（主会话执行，环境变量可得；
 子会话写锚点非既有流程，不另行支持）；读取方（骨架扫描）容错优先，旧锚点零迁移。
+
+`model` 写入纪律（add-proposal-model-binding）：explore 技能仅在用户对某提案有明确执行
+模型需求、或探索讨论得出明确模型结论时 MAY 落 `model`；用户无特别需求 MUST NOT 落键。
+落键形状 `{ "provider": "...", "model": "...", "reasoningEffort": "..." }`——`provider` /
+`model` MUST 为非空字符串；`reasoningEffort` 可选（缺省或不需要等级时不落该键）。写入前
+MUST 自查（非法形状不落盘）；读取方非法按无键容错（SHALL NOT 抛错）。该键是 ff 接力到
+`.state.json` 的唯一来源，锚点删除后绑定不依赖锚点。
 
 **explore 写锚点守卫**：explore 技能写锚点前 MUST 检查同名提案目录的在册性——
 `openspec/changes/<slug>/` 已存在（该 slug 已有活跃提案）时 MUST NOT 写入锚点：跳过
@@ -245,3 +279,4 @@ cosmos-spec 变体技能文本 MAY 以**路径令牌**引用跨设备可变的�
 | 1 | 2026-11-25（first-add-proposal-dependency-declaration）：§3 锚点 schema 增**可选** `requires`（`[{ slug, state }]` 前置依赖声明，形状/枚举/容错唯一定义点 = `cosmos-proposal-dependency`；缺省不落键、非法按无声明、旧锚点零迁移）+ 写入纪律（链式提案显式声明、MUST NOT 落盘非法值、落盘不带令牌）；新增依赖解析面与点燃谱系台账 `requires` 快照承接（`cosmos-birthline-ledger`）；锚点其余字段 / 状态枚举 / 渲染端行为不变，契约版本仍为 `1` |
 | 1 | 2026-12-01（one-ignore-archived-anchor-embryo）：§5 兜底表在「目录优先」行后增「归档 slug 锚点忽略」行——锚点 slug 命中归档目录（剥 `YYYY-MM-DD-` 日期前缀的 slug，另含目录名整体全等兜底）时与命中活跃提案目录**同权忽略**（目录优先含归档），提案归档后的残锚不再复活星胚；锚点 schema / 状态枚举 / §6 清理路径（渲染端仍恒只读、不删任何锚点文件）与其余渲染端行为不变，契约版本仍为 `1` |
 | 1 | 2026-12-01（two-harden-anchor-flow-hygiene）：§3 增「explore 写锚点守卫」——同名提案目录 `changes/<slug>/` 在册时 MUST NOT 写锚点（跳过并注明），「同 slug 覆盖写入无害」限定为无同名提案目录在册时成立；§6 计数改为四条清理路径并增「路径（四）：归档技能清理」——归档变体技能在归档完成后以刚归档提案名删除残锚（仅删锚点单文件 / 存在才删缺失幂等 / slug 校验复用 §6.3 白名单口径 / 技能流程节点显式动词非推导写入，红线澄清不冲突）；锚点 schema / 状态枚举 / 渲染端行为（仍恒只读、不删任何锚点文件）不变，契约版本仍为 `1` |
+| 1 | 2026-12-19（add-proposal-model-binding）：§2 `.state.json` 与 §3 锚点 schema 增**可选** `model` 键（`{provider, model, reasoningEffort?}`，形状与按钮绑定同构；explore 按需落锚点建议、ff 同节点接力转入 `.state.json`、缺省不落键/非法按无键容错）；新增 `model` 读取容错、ff 接力步骤与**状态写入保留纪律**（review/apply 状态回填 MUST 读改写，只更新 state/setBy/at，既有 model 等键原样保留）；点火解析优先级恒 `提案绑定 ?? 按钮绑定 ?? 跟随默认`，v1 不做点火期目录校验；加法扩展、旧文件零迁移，契约版本仍为 `1` |

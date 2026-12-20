@@ -60,7 +60,7 @@
  */
 import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { fetchScene, subscribeCosmosEvents, bindSession, armTeamIntent, fetchQueue, queueAction, fetchWarp, warpAction, fetchWorks, pickWorks, updateWork, removeWork, openWork, revealWork } from "./api.mjs";
+import { fetchScene, subscribeCosmosEvents, bindSession, armTeamIntent, fetchQueue, queueAction, fetchWarp, warpAction, fetchWorks, pickWorks, updateWork, removeWork, openWork, revealWork, fetchProposalModel } from "./api.mjs";
 /* 入口分流纯逻辑（add-cosmos-rightbar-dock）：设置枚举 / 入口计划 / 关页裁决全部收敛在
    dock.mjs（可冒烟直测）；本文件只做宿主席位与 DOM 编排。 */
 import {
@@ -89,8 +89,9 @@ import { cosmosStore } from "./store.mjs";
 import { COSMOS_FAVORITES_MAX, COSMOS_SETTINGS_BOUNDS, COSMOS_SETTINGS_DEFAULTS, cosmosLayoutTokensOf, loadCosmosSettings, saveCosmosSettings, settingsFromStorageEvent } from "./settings.mjs";
 import { actionButtonVisible, buttonsSectionOf, isEmbryoDismissButton } from "./buttons.mjs";
 import { constButtonsSectionOf, normalizeConstButtons } from "./const-buttons.mjs";
-import { findCard, isSelectionSurface, projectPanel, projectQueuePanel, projectWarpPanel, projectSessionPanel, proposalKeyOf, queueEnqueuedKeyOf, queuePendingKeysOf, queueScopeOf, warpPendingTargetKeysOf, warpScopeOf, warpTargetKeyOf, sessionKeyOf, cardIsLinkedOf, crossHoverTargets, hoverSourceAlive, rowIsLinkedOf } from "./panel.mjs";
+import { findCard, isSelectionSurface, projectPanel, projectQueuePanel, projectWarpPanel, projectSessionPanel, proposalKeyOf, proposalModelMapOf, queueEnqueuedKeyOf, queuePendingKeysOf, queueScopeOf, warpPendingTargetKeysOf, warpScopeOf, warpTargetKeyOf, sessionKeyOf, cardIsLinkedOf, crossHoverTargets, hoverSourceAlive, rowIsLinkedOf } from "./panel.mjs";
 import { assembleEmbryoMessage, assembleMessage, consumePendingAction, createActionExecutor, createActionGate, createEmbryoActionExecutor, createEmbryoDismissExecutor, createPendingActionStore, draftMatches, explorationTargetOf, isBlankDraft, pendingReadinessOf } from "./actions.mjs";
+import { resolveExecutionModel } from "./proposal-model.mjs";
 import { activitySummaryOf, archiveNoticeOf, archiveRequestFailureNotice, isSessionArchiveOutcome } from "./session-archive.mjs";
 import { FLOAT_ATTACH_WATCH_MS, FLOAT_IMAGE_ACCEPT, FLOAT_IMAGE_TYPES, FLOAT_TEXTAREA_MAX_HEIGHT, FLOAT_TEXTAREA_MIN_HEIGHT, clipboardFilesOf, constellationMessageOf, createAttachFace, createConstellationExecutor, createFloatMarkerStore, floatAttachmentsPendingOf, floatPresentationOf, floatSendPlanOf, floatTextareaHeightOf, floatWatchOutcomeOf, intakeFloatImages, promptFailureTextOf, removeFloatAttachment } from "./constellation-actions.mjs";
 /* 宿主当前会话跟随（add-cosmos-host-session-follow）：单点出口 / 变化沿 / 开页定位的
@@ -798,6 +799,14 @@ function createCosmosController(ctx, notifyToast, channels) {
     /* ⑤ 显式关联绑定（fix-cosmos-association-scope 3.2）：新会话 → 目标提案的声明通道。
        执行器保证非阻断、失败静默；端点未升级/不可达只退回启发式（不 toast、不阻断落稿）。 */
     bindSession: (input) => bindSession(input),
+    /* 点击时刻提案绑定现读（add-proposal-model-binding 3.3）：只读选中提案 `.state.json`
+       的 model 并按共用解析函数覆盖按钮绑定；端点不可达/解析失败 → undefined → 按钮绑定
+       既有降级，不阻断点击。 */
+    resolveModel: async ({ button, card }) => {
+      const read = await fetchProposalModel(card?.wsId, card?.id);
+      if (read.ok !== true) return undefined;
+      return resolveExecutionModel({ proposal: read.model, button: button?.model });
+    },
     /* 团队意图登记（add-cosmos-agent-team-toggle 4.1）：按钮 team=true 时在 createSession
        成功后登记；autoSend 执行器等待落地（api 侧有界超时 1.2s），float 非等待；
        服务缺席 toast 一次、失败零阻断。降级路径由执行器跳过。 */
@@ -2208,6 +2217,13 @@ function ProposalPanel({ t, model, selectedKey, onSelect, drill, constButtons, o
                         {/* 进度条环形槽位（ring 皮肤；其余形态 CSS 隐藏）——精确数字仍由
                             左侧 `x/y` 文本徽标承载（条为比例增强，非数字替代）。 */}
                         <ProgressRing progress={card.progress} />
+                        {card.modelLabel ? (
+                          <span
+                            className="dsh-cosmos-panel-badge dsh-cosmos-model-badge"
+                            data-cosmos-model-badge="true"
+                            title={t("cosmos.model.badgeTitle", "执行模型")}
+                          >{card.modelLabel}</span>
+                        ) : null}
                         {card.setBy ? (
                           <span className="dsh-cosmos-panel-badge" title={t("cosmos.panel.setBy", "落章来源")}>
                             {card.setBy}
@@ -2724,6 +2740,13 @@ function QueuePanel({
                 <span className="dsh-cosmos-queue-main">
                   <span className="dsh-cosmos-queue-name">{row.buttonName || row.proposalId}</span>
                   <span className="dsh-cosmos-queue-proposal">{row.proposalId}</span>
+                  {row.modelLabel ? (
+                    <span
+                      className="dsh-cosmos-queue-badge dsh-cosmos-queue-model"
+                      data-cosmos-model-badge="true"
+                      title={t("cosmos.model.badgeTitle", "执行模型")}
+                    >{row.modelLabel}</span>
+                  ) : null}
                   {/* 失败 / 跳过残留的可见诊断行（spec「留下可见记录」）：无诊断时零布局。 */}
                   {row.failedDetail ? (
                     <span className="dsh-cosmos-queue-detail">{row.failedDetail}</span>
@@ -2838,6 +2861,13 @@ function QueuePanel({
                   <span className="dsh-cosmos-queue-main">
                     <span className="dsh-cosmos-queue-name">{row.buttonName || row.targetLabel}</span>
                     <span className="dsh-cosmos-queue-proposal">{row.targetLabel}</span>
+                    {row.modelLabel ? (
+                      <span
+                        className="dsh-cosmos-queue-badge dsh-cosmos-queue-model"
+                        data-cosmos-model-badge="true"
+                        title={t("cosmos.model.badgeTitle", "执行模型")}
+                      >{row.modelLabel}</span>
+                    ) : null}
                     {/* 失败 / 跳过残留的可见诊断行（spec「留下可见记录」）：无诊断时零布局。 */}
                     {row.failedDetail ? (
                       <span className="dsh-cosmos-queue-detail">{row.failedDetail}</span>
@@ -5396,6 +5426,12 @@ function CosmosSurface(props) {
     dependency: tr("cosmos.queue.waitDep", "等待依赖"),
     repair: tr("cosmos.queue.waitRepair", "等修复")
   }), [t]);
+  /* 提案模型绑定查表（add-proposal-model-binding 4.2/4.4）：投影时刻读合并场景的模型投影；
+     随 sceneVersion 重建，改绑后骨架重扫自然刷新队列 / 曲率条目的徽章（不落任何存储）。 */
+  const proposalModels = useMemo(
+    () => proposalModelMapOf(controllerRef.current?.getScene?.() ?? null),
+    [sceneVersion]
+  );
   const queueModel = useMemo(
     () => (panelWsId === null
       ? null
@@ -5404,9 +5440,10 @@ function CosmosSurface(props) {
         wsId: panelWsId,
         now: Date.now(),
         stopLabels: stopReasonLabels,
-        waitLabels: waitDependencyLabels
+        waitLabels: waitDependencyLabels,
+        proposalModels
       })),
-    [queueSnapshot, panelWsId, stopReasonLabels, waitDependencyLabels]
+    [queueSnapshot, panelWsId, stopReasonLabels, waitDependencyLabels, proposalModels]
   );
   const warpModel = useMemo(
     () => (panelWsId === null
@@ -5416,9 +5453,10 @@ function CosmosSurface(props) {
         wsId: panelWsId,
         now: Date.now(),
         stopLabels: stopReasonLabels,
-        waitLabels: waitDependencyLabels
+        waitLabels: waitDependencyLabels,
+        proposalModels
       })),
-    [warpSnapshot, panelWsId, stopReasonLabels, waitDependencyLabels]
+    [warpSnapshot, panelWsId, stopReasonLabels, waitDependencyLabels, proposalModels]
   );
   /* 「已在队列中」键集（入队钮禁用判定；仅 queued 命中——终态残留不构成重复）。 */
   const queuePendingKeys = useMemo(() => queuePendingKeysOf(queueSnapshot), [queueSnapshot]);
@@ -7596,6 +7634,10 @@ ${ENGINE_CSS}
 .dsh-cosmos-queue-badge[data-badge=running]{color:var(--cos-accent-ink,#ffe3b8)}
 .dsh-cosmos-queue-badge[data-badge=failed]{color:#ff9f9f;border-color:rgba(255,120,120,.6)}
 .dsh-cosmos-queue-badge[data-badge=skipped]{opacity:.7}
+/* 提案级执行模型徽章（add-proposal-model-binding 4.3）：复用既有 panel/queue 徽标的
+   低对比小字号视觉，MUST NOT 新增颜色语义；无绑定由 JSX 零布局，不渲染空徽章。 */
+.dsh-cosmos-panel-badge.dsh-cosmos-model-badge{max-width:100%}
+.dsh-cosmos-queue-badge.dsh-cosmos-queue-model{max-width:100%;align-self:flex-start}
 .dsh-cosmos-queue-ops{flex:none;display:flex;align-items:center;gap:2px;opacity:.35;transition:opacity .15s}
 .dsh-cosmos-queue-row:hover .dsh-cosmos-queue-ops,
 .dsh-cosmos-queue-row:focus-within .dsh-cosmos-queue-ops{opacity:1}
@@ -9397,6 +9439,7 @@ const DICT = {
     "cosmos.panel.noMatch": "无匹配提案",
     "cosmos.panel.emptyConstellation": "该星座暂无提案",
     "cosmos.panel.setBy": "落章来源",
+    "cosmos.model.badgeTitle": "执行模型",
     "cosmos.panel.embryo": "星胚",
     "cosmos.panel.embryoCount": "＋{n} 星胚",
     "cosmos.sessions.title": "会话",
@@ -9909,6 +9952,7 @@ const DICT = {
     "cosmos.panel.noMatch": "No matching proposals",
     "cosmos.panel.emptyConstellation": "No proposals in this constellation",
     "cosmos.panel.setBy": "Stamped by",
+    "cosmos.model.badgeTitle": "Execution model",
     "cosmos.panel.embryo": "Embryo",
     "cosmos.panel.embryoCount": "+{n} embryos",
     "cosmos.sessions.title": "Sessions",

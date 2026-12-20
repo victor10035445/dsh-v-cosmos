@@ -149,6 +149,26 @@ upgrading the plugin.
   message = prompt + `@proposal dir` → optional auto-send → jump or stay per button
   config". The fresh session gets its own draft; existing sessions and drafts are never
   touched.
+- **Proposal-level model binding**: `.state.json` may carry an optional `model`
+  (`{ provider, model, reasoningEffort? }`, same shape as button bindings; see
+  [cosmos-spec/CONTRACT.md](cosmos-spec/CONTRACT.md) §2). Direct action clicks, the impulse
+  queue, and warp·proposal targets re-read it at ignition and resolve
+  `proposal ?? button ?? session default` — a proposal binding overrides the button
+  snapshot, and editing it while queued takes effect at the next ignition without
+  re-enqueueing. Missing/invalid/unreadable state falls back to the button binding and is
+  never blocking. Warp·embryo proto delivery is exempt (it posts into the exploration
+  session, with zero `selectModel`). Star cards, impulse rows and warp rows show an
+  execution-model badge `provider · model[/effort]` (evaluated in projection, hidden when
+  unbound, with no new persisted fields).
+  > **v1 limitations (as-is)**: badges are evaluated at projection time and may differ from
+  > the ignition value only when the user edits the binding in between. There is no
+  > ignition-time catalog validation (the server delivery path has no model-catalog read
+  > surface): an invalid bound model surfaces through the existing `selectModel` failure —
+  > a click-path failure toast (the first turn then uses the session's current default) or
+  > a queued entry failing with `model-unavailable` (naming the model); the badge still
+  > shows the declared binding. Preserving `model` across status backfills relies on the
+  > upgraded review/apply skills (shipped in this repo). The embryo path never consumes
+  > `model`; the anchor suggestion is carried by ff into the proposal-level path.
 - **Impulse queue**: the "＋ Queue" button beside each action bar entry enqueues it into the
   current constellation's auto-run queue (the snapshot freezes the button config at enqueue
   time; the precondition is re-validated at launch). Panel rows can be moved up / down /
@@ -237,6 +257,7 @@ Host endpoints live under `/api/dsh-v-cosmos/` (loopback, same port as the UI):
 | `POST /bind-session` | Explicit session↔proposal binding (replace semantics, idempotent) |
 | `POST /render-skill-text` | Skill-text path-token render service (for external loaders; no persistence) |
 | `POST /dismiss-embryo` | Dismiss a pending anchor (guarded, user-click only) |
+| `GET /proposal-model?wsId=&proposalId=` | Fresh read of the selected proposal's optional `.state.json` `model` at click time (read-only, tolerant; `model:null` when absent/invalid) |
 
 ### Render service endpoint (skill-text path tokens)
 
@@ -284,7 +305,7 @@ the provider injection surface; the response never contains config values).
 ```bash
 npm run build   # esbuild browser half + host half direct-out (lib/)
 npm run check   # node --check over all artifacts
-npm test        # 25 node smoke suites
+npm test        # 57 node smoke suites
 ```
 
 ```
@@ -292,7 +313,7 @@ src/index.mjs     host half: routes / SSE / fs.watch / association engine / conf
 src/client.jsx    browser half: full page / panel / action bar / settings wiring
 src/cosmos/       render engine, style-D skin and skin registry
 src/*.mjs         pure logic: scan / merge / panel / actions / associations / sweep / shortcuts / config store
-test/             node smoke suites (25)
+test/             node smoke suites (57)
 ```
 
 `lib/` (build output), `demo/`, `openspec/`, `docs/`, `.trae/`, `.dsh-v-explorer/` are not

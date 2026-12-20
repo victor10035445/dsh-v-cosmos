@@ -41,6 +41,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isPreState, normalizeButtonModel } from "./buttons.mjs";
 import { normalizeRequires } from "./dep-resolve.mjs";
+import { normalizeModelBinding } from "./proposal-model.mjs";
 
 /** 曲率文档版本（首版；版本漂移按空文档重建）。 */
 export const WARP_VERSION = 1;
@@ -580,6 +581,12 @@ export function publicWarpEntryOf(entry, activity = null, wait = null) {
   if (entry.sessionId !== undefined) out.sessionId = entry.sessionId;
   if (entry.reason !== undefined) out.reason = entry.reason;
   if (entry.message !== undefined) out.message = entry.message;
+  /* 仅对外投影的派生字段（不落盘）：提案目标的按钮模型快照供徽章同口径求值；
+     星胚目标走 proto 直投（零 selectModel）→ 不输出，避免呈现误导。 */
+  if (entry.targetKind === "proposal") {
+    const buttonModel = normalizeModelBinding(entry.button?.model);
+    if (buttonModel !== undefined) out.buttonModel = buttonModel;
+  }
   return out;
 }
 

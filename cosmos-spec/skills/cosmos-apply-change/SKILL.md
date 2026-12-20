@@ -24,7 +24,12 @@ metadata:
    （完成或中断）**方可回填；存在未返回子任务时 MUST NOT 写入，推迟到全部
    子任务返回后、最终回复前的最后一步执行。回填条件同第 2 条（tasks 全勾 →
    `executed`；未全勾 → 不回写）；
-4. 写入形状：`{ "version": 1, "state": "executed", "setBy": "cosmos-apply-change", "at": <epoch 毫秒> }`；
+4. 写入 MUST **读改写**（CONTRACT §2 写入保留纪律）：读取现有 `.state.json` 的合法 JSON
+   对象作为底稿，仅更新 `state`（`"executed"`）/ `setBy`（`"cosmos-apply-change"`）/ `at`
+   （epoch 毫秒），**其余既有键（尤其 `model`）原样保留**——不得固定四键覆盖写、不得新增/
+   改写/删除 `model`。缺失/非法现有文件按「当前为 created」从
+   `{ "version": 1, "state": "executed", "setBy": "cosmos-apply-change", "at": <epoch 毫秒> }`
+   构造写入；
 5. **只进不退**：MUST NOT 将较高状态覆盖为较低状态；显式降级仅用户明确要求；
 6. **写入者收敛**：状态回填是分发任务的主会话专属动作，子会话 MUST NOT 执行
    本步骤（子会话的完成信号 = 勾选 tasks.md 与返回报告）。

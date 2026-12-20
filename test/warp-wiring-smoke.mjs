@@ -42,7 +42,13 @@ writeFileSync(join(proposalA, "tasks.md"), "- [ ] one\n- [ ] two");
 writeFileSync(join(proposalA, ".state.json"), JSON.stringify({ version: 1, state: "created", setBy: "test", at: 1 }));
 writeFileSync(join(proposalB, "tasks.md"), "- [ ] one");
 writeFileSync(join(proposalB, ".state.json"), JSON.stringify({ version: 1, state: "created", setBy: "test", at: 2 }));
-writeFileSync(join(pendingDir, "s1.json"), JSON.stringify({ name: "s1", by: "explore", at: 3, sessionId: "explorer-1" }));
+writeFileSync(join(pendingDir, "s1.json"), JSON.stringify({
+  name: "s1",
+  by: "explore",
+  at: 3,
+  sessionId: "explorer-1",
+  model: { provider: "anchor-p", model: "anchor-model", reasoningEffort: "max" }
+}));
 writeFileSync(join(pendingDir, "s2.json"), JSON.stringify({ name: "s2", by: "explore", at: 4, sessionId: "explorer-1" }));
 
 const workspaces = [{ id: "ws1", title: "WS One", path: wsRoot, sessionIds: [] }];
@@ -341,7 +347,12 @@ function afterWarpEntry(warp, buttonName) {
 /* ── 3. proto 直投（零 create / 零 rename；安静门） ── */
 {
   const controller = makeSessionController();
-  const { ctx } = boot({ sessionController: controller });
+  /* 星胚路径豁免（add-proposal-model-binding）：即使 proto 按钮与锚点都存在 model 绑定，
+     proto 直投仍只 prompt，零 selectModel（探索会话模型保持不变）。 */
+  const protoButtons = BUTTONS.map((item) => item.name === "New"
+    ? { ...item, model: { provider: "proto-button-p", model: "proto-button-m", reasoningEffort: "high" } }
+    : item);
+  const { ctx } = boot({ sessionController: controller, buttons: protoButtons });
   await subscribeSse();
   const attached = await postJson("/warp/attach", {
     wsId: "ws1",
@@ -359,7 +370,8 @@ function afterWarpEntry(warp, buttonName) {
   const proto = snapshot.warps.ws1.entries[0];
   assert.equal(proto.state, "executing", "proto 直投 → executing");
   assert.equal(proto.sessionId, "explorer-1", "sessionId = 既有探索会话");
-  assert.deepEqual(controller.calls.map((call) => call.method), ["prompt"], "proto 只 prompt（零 create/rename）");
+  assert.deepEqual(controller.calls.map((call) => call.method), ["prompt"], "proto 只 prompt（零 create/rename/selectModel）");
+  assert.equal(controller.calls.some((call) => call.method === "selectModel"), false, "星胚锚点/按钮存在模型绑定 → 仍零 selectModel");
   const message = controller.calls[0].args[0].content[0].text;
   assert.equal(message.includes("@"), false, "星胚消息无 @引用");
   assert.equal(message.includes("s1") && message.includes("s2"), true, "多 slug 附清单");
@@ -547,6 +559,123 @@ function afterWarpEntry(warp, buttonName) {
   const warp = await warpOfApi();
   assert.equal((warp.warps.ws1?.entries ?? []).some((entry) => entry.targetKey === "add-a"), false, "提案归档 → 清非在途曲率条目");
   assert.equal(existsSync(proposalA), false, "提案目录已删除（夹具自检）");
+}
+
+/* ── 9. 提案级模型绑定点火现读（add-proposal-model-binding 3.2/3.4）： ──
+      曲率·提案目标同队列口径（提案绑定覆盖按钮、排队改绑生效、读盘失败兜底、
+      无效绑定显式 model-unavailable）；星胚路径的零 selectModel 断言见第 3 节。 */
+{
+  const statePath = join(proposalB, ".state.json");
+  const writeState = (state) => writeFileSync(statePath, JSON.stringify(state));
+
+  /* 9a. 附着后暂停窗口内改绑 → 恢复点火现读 M2（覆盖按钮快照）；不重新附着。 */
+  {
+    writeState({
+      version: 1,
+      state: "created",
+      setBy: "test",
+      at: 2,
+      model: { provider: "proposal-p", model: "warp-m1", reasoningEffort: "high" }
+    });
+    const controller = makeSessionController({ sessionId: "session-warp-model" });
+    boot({
+      sessionController: controller,
+      buttons: [buttonConfig("Review", {
+        preState: "created",
+        model: { provider: "button-p", model: "glm-4", reasoningEffort: "low" }
+      })],
+      warpPlan: { bars: [{ name: "Review" }] }
+    });
+    await postJson("/warp/pause", { wsId: "ws1" });
+    const attached = await postJson("/warp/attach", {
+      wsId: "ws1",
+      targetKind: "proposal",
+      targetKey: "add-b",
+      targetLabel: "提案 B"
+    });
+    assert.equal(attached.status, 200, "曲率提案目标附着 200");
+    assert.equal(controller.calls.length, 0, "暂停态零投递");
+    writeState({
+      version: 1,
+      state: "created",
+      setBy: "test",
+      at: 2,
+      model: { provider: "proposal-p", model: "warp-m2" }
+    });
+    await postJson("/warp/resume", { wsId: "ws1" });
+    await sleep(40);
+    const snapshot = await warpOfApi();
+    const running = afterWarpEntry(snapshot, "Review");
+    assert.equal(running.state, "executing", "恢复后点火 executing");
+    assert.deepEqual(
+      controller.calls.find((call) => call.method === "selectModel")?.args,
+      [{ sessionId: "session-warp-model", provider: "proposal-p", model: "warp-m2" }],
+      "曲率直航点火现读改绑后的提案绑定（覆盖按钮快照）"
+    );
+  }
+
+  /* 9b. 读盘失败（非法 JSON）→ 未绑定兜底，按钮模型照旧，不阻断投递。 */
+  {
+    writeFileSync(statePath, "{broken", "utf8");
+    const controller = makeSessionController({ sessionId: "session-warp-fallback" });
+    boot({
+      sessionController: controller,
+      buttons: [buttonConfig("Review", {
+        preState: "created",
+        model: { provider: "button-p", model: "glm-4", reasoningEffort: "low" }
+      })],
+      warpPlan: { bars: [{ name: "Review" }] }
+    });
+    await postJson("/warp/pause", { wsId: "ws1" });
+    assert.equal((await postJson("/warp/attach", {
+      wsId: "ws1", targetKind: "proposal", targetKey: "add-b"
+    })).status, 200, "读盘失败用例附着 200");
+    await postJson("/warp/resume", { wsId: "ws1" });
+    await sleep(40);
+    const snapshot = await warpOfApi();
+    const running = afterWarpEntry(snapshot, "Review");
+    assert.equal(running.state, "executing", "读盘失败不阻断曲率投递");
+    assert.deepEqual(
+      controller.calls.find((call) => call.method === "selectModel")?.args,
+      [{ sessionId: "session-warp-fallback", provider: "button-p", model: "glm-4", reasoningEffort: "low" }],
+      "读盘失败 → 回落按钮绑定"
+    );
+  }
+
+  /* 9c. 无效提案绑定模型 → selectModel 以该模型失败 → failed/model-unavailable。 */
+  {
+    writeState({
+      version: 1,
+      state: "created",
+      setBy: "test",
+      at: 2,
+      model: { provider: "ghost-p", model: "ghost-warp-model" }
+    });
+    const controller = makeSessionController({ sessionId: "session-warp-invalid" });
+    const select = controller.selectModel;
+    controller.selectModel = async (...args) => {
+      await select(...args);
+      if (args[0]?.model === "ghost-warp-model") throw new Error("unknown model: ghost-warp-model");
+      return { selected: true };
+    };
+    boot({
+      sessionController: controller,
+      buttons: [buttonConfig("Review", { preState: "created" })],
+      warpPlan: { bars: [{ name: "Review" }] }
+    });
+    await postJson("/warp/pause", { wsId: "ws1" });
+    assert.equal((await postJson("/warp/attach", {
+      wsId: "ws1", targetKind: "proposal", targetKey: "add-b"
+    })).status, 200, "无效绑定用例附着 200");
+    await postJson("/warp/resume", { wsId: "ws1" });
+    await sleep(40);
+    const snapshot = await warpOfApi();
+    const failed = afterWarpEntry(snapshot, "Review");
+    assert.equal(failed.state, "failed", "无效提案绑定 → 曲率条目 failed");
+    assert.equal(failed.reason, "model-unavailable", "失败原因沿用既有 model-unavailable");
+    assert.ok(String(failed.message).includes("ghost-warp-model"), "失败说明透出模型名");
+    assert.deepEqual(controller.calls.map((call) => call.method), ["create", "selectModel"], "模型失败即止（不继续 rename/prompt）");
+  }
 }
 
 /* ── 收尾：注销工作区并拉一次 scene 摘除 fs.watch ── */

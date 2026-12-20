@@ -9,6 +9,9 @@
  *  - 活跃提案 = `<ws>/openspec/changes/` 的一级子目录，排除 `archive` 与 `.` 开头隐藏目录；
  *  - lifecycle：`<proposal>/.state.json`（cosmos-spec 契约 v1）判定
  *    created/reviewed/executed，缺失/非法一律兜底 "created"，SHALL NOT 抛错；
+ *  - model：`.state.json` 的可选提案级执行模型绑定（形状/容错唯一定义点 =
+ *    proposal-model.mjs）：合法才投影进恒星记录（可选 `model` 键），非法不投影；
+ *    只做读取展示与后续点火解析的骨架载体，不改写任何契约文件；
  *  - tasks：tasks.md 中**任意缩进**的 checkbox 行同口径计入 done 与 total
  *    （design 修订：原「一级统计 + 嵌套计入总数」两口径并存会让嵌套未勾项永远
  *    无法 complete，修订为同口径）；
@@ -30,6 +33,7 @@
  *    SHALL NOT 抛错、不中断整工作区扫描。
  */
 import { normalizeRequires } from "./dep-resolve.mjs";
+import { proposalModelOfState } from "./proposal-model.mjs";
 
 /** 目录项形状（调用方注入的 readdirSync(dir, { withFileTypes: true }) 结果）。 */
 
@@ -172,7 +176,7 @@ export function countCheckboxes(text) {
  *
  * @param {string} proposalName 提案名
  * @param {string} proposalDir 该提案目录绝对路径
- * @returns {{ id: string, name: string, lifecycle: string, setBy: string|null, at: number|null, tasks: [number, number], birthMs: number|null }}
+ * @returns {{ id: string, name: string, lifecycle: string, setBy: string|null, at: number|null, tasks: [number, number], birthMs: number|null, model?: {provider: string, model: string, reasoningEffort?: string} }}
  */
 export function scanProposal(proposalName, proposalDir, readTasks, readBirthMs, readState) {
   let text = null;
@@ -196,7 +200,7 @@ export function scanProposal(proposalName, proposalDir, readTasks, readBirthMs, 
   }
   const doc = parseStateDoc(stateText);
   const valid = Boolean(doc) && doc.version === 1 && LIFECYCLE_STATES.has(doc.state);
-  return {
+  const star = {
     id: proposalName,
     name: proposalName,
     lifecycle: lifecycleOf(stateText),
@@ -205,6 +209,10 @@ export function scanProposal(proposalName, proposalDir, readTasks, readBirthMs, 
     tasks: [tasks.done, tasks.total],
     birthMs: typeof birthMs === "number" && Number.isFinite(birthMs) ? birthMs : null
   };
+  /* 可选加法键：合法才追加（保持既有 lifecycle 投影键序不变；非法/缺失不落键）。 */
+  const model = proposalModelOfState(stateText);
+  if (model !== undefined) star.model = model;
+  return star;
 }
 
 /**

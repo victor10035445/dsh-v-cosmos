@@ -23,6 +23,9 @@ import {
   keepSelection,
   pendingCategoryOf,
   projectPanel,
+  projectQueuePanel,
+  projectWarpPanel,
+  proposalModelMapOf,
   projectSessionPanel,
   proposalDirOf,
   proposalKeyOf,
@@ -962,6 +965,117 @@ const scene = {
   assert.deepEqual(orderOf(again.groups[0].cards), orderOf(timeline.groups[0].cards), "相同输入重复投影 → 相同顺序");
   const reversed = projectPanel({ workspaces: [{ ...birthlineWs, stars: [...birthlineStars].reverse() }] });
   assert.deepEqual(orderOf(reversed.groups[0].cards), orderOf(timeline.groups[0].cards), "骨架传入顺序不影响孕育时间线顺序");
+}
+
+/* ── 6. 提案级执行模型徽章投影（add-proposal-model-binding 4.2/4.4）： ──
+   卡片 / 脉冲队列 / 曲率条目同一解析函数在投影时刻求值；提案绑定覆盖按钮快照；
+   无绑定不渲染（modelLabel null）；改绑重建投影即刷新；不改任何持久化输入。 */
+{
+  const proposalM1 = { provider: "proposal-p", model: "m1", reasoningEffort: "high" };
+  const proposalM2 = { provider: "proposal-p", model: "m2" };
+  const buttonModel = { provider: "button-p", model: "glm-4", reasoningEffort: "low" };
+  const sceneOf = (model) => ({
+    workspaces: [{
+      id: "ws1",
+      name: "alpha",
+      path: "C:/proj/alpha",
+      stars: [
+        { id: "add-a", name: "add-a", lifecycle: "created", tasks: [0, 1], model },
+        { id: "add-none", name: "add-none", lifecycle: "created", tasks: [0, 1] }
+      ]
+    }]
+  });
+  const cards = projectPanel(sceneOf(proposalM1)).allCards;
+  const modeled = cards.find((card) => card.id === "add-a");
+  const unbound = cards.find((card) => card.id === "add-none");
+  assert.deepEqual(modeled.model, proposalM1, "星卡带规范化 model 数据");
+  assert.equal(modeled.modelLabel, "proposal-p · m1/high", "星卡徽章文本 provider · model/effort");
+  assert.equal(unbound.model, null, "无绑定星卡 model=null");
+  assert.equal(unbound.modelLabel, null, "无绑定星卡无徽章文本（UI 零布局）");
+  const invalidCard = projectPanel({
+    workspaces: [{ id: "ws1", name: "alpha", path: "C:/proj/alpha", stars: [
+      { id: "add-bad", name: "add-bad", lifecycle: "created", tasks: [0, 1], model: { provider: "", model: "x" } }
+    ] }]
+  }).allCards[0];
+  assert.equal(invalidCard.modelLabel, null, "非法提案绑定不渲染徽章");
+
+  const models = proposalModelMapOf(sceneOf(proposalM1));
+  assert.deepEqual(models.get(proposalKeyOf("ws1", "add-a")), proposalM1, "proposalModelMapOf 按提案键建立内存查表");
+  const entries = [{
+    id: "q1",
+    wsId: "ws1",
+    proposalId: "add-a",
+    buttonName: "Apply",
+    state: "queued",
+    enqueuedAt: 1,
+    buttonModel
+  }, {
+    id: "q2",
+    wsId: "ws1",
+    proposalId: "add-none",
+    buttonName: "Apply",
+    state: "queued",
+    enqueuedAt: 1,
+    buttonModel
+  }, {
+    id: "q3",
+    wsId: "ws1",
+    proposalId: "add-none",
+    buttonName: "Plain",
+    state: "queued",
+    enqueuedAt: 1
+  }];
+  const queue = projectQueuePanel({ queue: { entries }, wsId: "ws1", now: 2, proposalModels: models });
+  assert.equal(queue.rows[0].modelLabel, "proposal-p · m1/high", "脉冲条目显示提案绑定（覆盖按钮快照）");
+  assert.equal(queue.rows[1].modelLabel, "button-p · glm-4/low", "无提案绑定 → 回落按钮快照模型徽章");
+  assert.equal(queue.rows[2].modelLabel, null, "提案与按钮皆无绑定 → 不渲染徽章");
+  assert.equal("model" in entries[0], false, "投影求值不写回持久条目快照");
+
+  /* 改绑后重建查表/投影 → 徽章随骨架重扫结果刷新（同一投影函数，无状态缓存）。 */
+  const reboundModels = proposalModelMapOf(sceneOf(proposalM2));
+  const rebound = projectQueuePanel({ queue: { entries }, wsId: "ws1", now: 2, proposalModels: reboundModels });
+  assert.equal(rebound.rows[0].modelLabel, "proposal-p · m2", "改绑 → 投影徽章更新为新模型");
+  assert.equal(projectPanel(sceneOf(proposalM2)).allCards[0].modelLabel, "proposal-p · m2", "星卡徽章随新骨架投影刷新");
+
+  const warpEntries = [{
+    id: "w1",
+    wsId: "ws1",
+    targetKey: "add-a",
+    targetKind: "proposal",
+    targetLabel: "提案 A",
+    buttonName: "Review",
+    rule: "direct",
+    state: "ready",
+    enqueuedAt: 1,
+    buttonModel
+  }, {
+    id: "w2",
+    wsId: "ws1",
+    targetKey: "sess-explorer",
+    targetKind: "embryo",
+    targetLabel: "星胚",
+    buttonName: "New",
+    rule: "direct",
+    state: "ready",
+    enqueuedAt: 1,
+    buttonModel
+  }, {
+    id: "w3",
+    wsId: "ws1",
+    targetKey: "add-none",
+    targetKind: "proposal",
+    targetLabel: "无绑定提案",
+    buttonName: "Apply",
+    rule: "direct",
+    state: "ready",
+    enqueuedAt: 1
+  }];
+  const warp = projectWarpPanel({ warp: { entries: warpEntries }, wsId: "ws1", now: 2, proposalModels: models });
+  assert.equal(warp.rows[0].modelLabel, "proposal-p · m1/high", "曲率提案条目同口径显示解析模型徽章");
+  assert.equal(warp.rows[1].modelLabel, null, "曲率星胚条目豁免执行模型徽章（proto 不切模型）");
+  assert.equal(warp.rows[1].model, null, "星胚条目 model 恒 null");
+  assert.equal(warp.rows[2].modelLabel, null, "曲率条目无绑定不渲染徽章");
+  assert.equal("model" in warpEntries[0], false, "曲率投影求值不写回条目");
 }
 
 console.log("panel-smoke: all assertions passed");

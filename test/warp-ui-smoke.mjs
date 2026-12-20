@@ -242,6 +242,14 @@ const settingsSource = readFileSync(new URL("../src/settings-ui.jsx", import.met
   assert.ok(clientSource.includes('data-cosmos-warp-op="remove"'), "曲率单条移出钮");
   assert.ok(clientSource.includes('data-cosmos-warp={row.id}'), "曲率条目行钩子");
   assert.ok(clientSource.includes("data-cosmos-warp-target={row.targetKey}"), "曲率条目目标钩子");
+  assert.ok(
+    clientSource.includes("{row.modelLabel ? (") && clientSource.includes('data-cosmos-model-badge="true"'),
+    "曲率条目复用投影 modelLabel 的执行模型徽章（无绑定不渲染）"
+  );
+  assert.ok(
+    (clientSource.match(/className="dsh-cosmos-queue-badge dsh-cosmos-queue-model"/g) ?? []).length >= 2,
+    "脉冲与曲率条目行均渲染执行模型徽章（同一视觉语汇）"
+  );
   assert.ok(clientSource.includes("setActiveTab"), "页签本地选中态（客户端 UI 态）");
   assert.ok(clientSource.includes("const pulseVisible = model !== null"), "双队列可见性投影");
   assert.ok(clientSource.includes("if (!modelVisible) return null;"), "双队列皆空 → 整面板隐藏（零布局）");

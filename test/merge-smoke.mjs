@@ -1167,6 +1167,19 @@ const starLifecyclePatched = JSON.parse(JSON.stringify(sceneA));
 starLifecyclePatched.workspaces[0].stars[0].lifecycle = "reviewed";
 starLifecyclePatched.workspaces[0].stars[0].setBy = "cosmos-review";
 assert.equal(sceneDiffLevel(sceneA, starLifecyclePatched), "patch", "恒星 lifecycle 迁移 → patch（点燃/落印属性沿）");
+/* 提案级模型绑定（add-proposal-model-binding 4.1/4.2）：骨架 model 透传进合并场景；
+   改绑（仅 model 变化）必须判属性级 patch（否则骨架重扫会被 none 早退、徽章不刷新）。 */
+const modelBinding = { provider: "deepseek", model: "deepseek-chat", reasoningEffort: "high" };
+const modelSkeleton = skeletonFixture();
+modelSkeleton.workspaces[0].stars[0].model = modelBinding;
+const modelScene = mergeScene({ skeleton: modelSkeleton, sessions: sessionsFixture(), workspaces: workspacesFixture(), now: NOW });
+assert.deepEqual(modelScene.workspaces[0].stars[0].model, modelBinding, "骨架 star.model 透传进合并场景");
+const reboundSkeleton = JSON.parse(JSON.stringify(modelSkeleton));
+reboundSkeleton.workspaces[0].stars[0].model = { provider: "glm", model: "glm-4.6" };
+const reboundScene = mergeScene({ skeleton: reboundSkeleton, sessions: sessionsFixture(), workspaces: workspacesFixture(), now: NOW });
+assert.equal(sceneDiffLevel(modelScene, reboundScene), "patch", "仅 model 改绑 → 属性级 patch（面板/队列徽章可刷新）");
+assert.deepEqual(reboundScene.workspaces[0].stars[0].model, { provider: "glm", model: "glm-4.6" }, "改绑后的规范化 model 进入场景");
+assert.equal(sceneDiffLevel(sceneA, mergeScene({ skeleton: skeletonFixture(), sessions: sessionsFixture(), workspaces: workspacesFixture(), now: NOW })), "none", "无模型绑定场景零差分（旧骨架行为不变）");
 const structChanged = JSON.parse(JSON.stringify(sceneA));
 structChanged.workspaces[0].stars.push({ id: "add-c", name: "add-c", lifecycle: "created", setBy: null, at: null, tasks: [0, 0], age: "刚刚", act: 0, off: [1, 2, 3] });
 assert.equal(sceneDiffLevel(sceneA, structChanged), "rebuild", "恒星集合变化 → rebuild");

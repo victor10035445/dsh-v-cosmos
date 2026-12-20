@@ -15,11 +15,19 @@ metadata:
 然后按以下流程调整提案状态：
 **状态步骤（补全流程中执行一次）**
 
-1. **确保已创建就位**：若 `openspec/changes/<name>/.state.json` 缺失或非法
+1. **先读锚点模型（接力，add-proposal-model-binding）**：若即将创建 `created` 状态（见下），
+   先读同名锚点 `openspec/pending-changes/<name>.json` 的 `model` 键——锚点 `model` 是
+   ff 接力的**唯一来源**。仅当其为合法形状（对象；`provider` / `model` 非空字符串；
+   `reasoningEffort` 若存在为非空字符串，否则丢 effort 键保留模型）时，把它规范化转写进
+   `.state.json`；锚点无该键或该键非法 → `.state.json` **不落 `model` 键**，其余照常写入，
+   并在回复中注明「模型绑定未承接」/「未设置提案执行模型」。不得从其他地方（按钮配置、
+   会话模型等）推导该键；不得改写非法值为有效值。接力与 `created` 状态写入**同节点完成**。
+2. **确保已创建就位**：若 `openspec/changes/<name>/.state.json` 缺失或非法
    （解析失败/版本≠1/枚举外），写入
-   `{ "version": 1, "state": "created", "setBy": "cosmos-ff-change", "at": <epoch 毫秒> }`；
+   `{ "version": 1, "state": "created", "setBy": "cosmos-ff-change", "at": <epoch 毫秒>, "model"?: <上一步合法转写的 model> }`
+   （合法接力时才带 `model` 键；无键/非法不落该键）；
    已存在合法文件时**保持不变**（只进不退，CONTRACT §4）。
-2. **清理锚点**：以该提案名删除 `openspec/pending-changes/<name>.json`（存在才删）；
+3. **清理锚点**：以上一步写入/保持完成后，以该提案名删除 `openspec/pending-changes/<name>.json`（存在才删）；
    若发现其他残留锚点与本提案名不一致，在回复中提示用户手工清理
    （CONTRACT §6 孤儿锚点路径）。
 

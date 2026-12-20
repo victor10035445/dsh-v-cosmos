@@ -33,6 +33,7 @@ import { closeSync, fdatasyncSync, mkdirSync, openSync, readFileSync, renameSync
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isPreState, normalizeButtonModel } from "./buttons.mjs";
+import { normalizeModelBinding } from "./proposal-model.mjs";
 
 /** 队列文档版本（首版；版本漂移按空文档重建）。 */
 export const QUEUE_VERSION = 1;
@@ -506,6 +507,10 @@ export function publicEntryOf(entry, activity = null, wait = null) {
   if (entry.sessionId !== undefined) out.sessionId = entry.sessionId;
   if (entry.reason !== undefined) out.reason = entry.reason;
   if (entry.message !== undefined) out.message = entry.message;
+  /* 仅对外投影的派生字段（不落盘、不进入条目持久形状）：条目快照里的按钮模型快照，
+     供浏览器把「提案绑定 ?? 按钮绑定」在同一解析函数上求值；无绑定不输出该键。 */
+  const buttonModel = normalizeModelBinding(entry.button?.model);
+  if (buttonModel !== undefined) out.buttonModel = buttonModel;
   return out;
 }
 
