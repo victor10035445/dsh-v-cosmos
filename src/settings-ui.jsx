@@ -1738,7 +1738,7 @@ export function CosmosNavPanel(props) {
   }
   return (
     <div className="dsh-cosmos-settings-panel" data-plugin-anchor="dsh-v-cosmos:settings-nav">
-      <div className="cs-hint">{tr(t, "cosmos.settings.navHint", "缩放即导航：顶部只读标尺显示当前缩放尺度，刻度 = 钻取参考视距。银河态放大到刻度且最近星座在屏幕中心 25% 范围内即自动进入；钻取态缩小越过刻度下方的滞回下限即自动飞回。两项阈值由引擎常量固定，不设配置项。")}</div>
+      <div className="cs-hint">{tr(t, "cosmos.settings.navHint", "缩放即导航：顶部只读标尺显示当前缩放尺度，刻度 = 钻取参考视距。银河态放大到刻度且最近星座在屏幕中心 25% 范围内即自动进入；星座视图（天体面）稳态下缩小越过刻度下方的滞回下限即自动飞回。返回判定仅在天体面生效：星场态与面转场期间缩放不导航，镜头距离照常变化。两项阈值由引擎常量固定，不设配置项。")}</div>
       {notApplied !== null ? (
         <div className="cs-error" role="status" data-failure-code={notApplied.code}>
           {notAppliedText(t, "cosmos.settings.navNotApplied", "界面设置未生效：插件整页控制器缺失，请重试或刷新页面后重新调整。", notApplied)}

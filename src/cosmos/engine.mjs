@@ -2692,6 +2692,9 @@ function reverseArc(pts, start, end) {
  * @param {number} [opts.homeDist] 银河首屏/归位视距（构造选项；缺省 `HOME_DIST = 3000`）。
  *        净房 clamp 到 `[DIST_MIN, DIST_MAX]`，非法/缺席回落缺省；测试夹具可传 430 等
  *        经典视距。仅影响初始镜头距离与 `flyOut` 无快照兜底，不参与阈值导航。
+ * @param {boolean} [opts.nebulaRenderTrialHidden] 是否隐藏归档星云尘埃的渲染（试验开关；
+ *        缺省 true = 生产现状）。仅测试/预览在需要回归旧尘埃预算时显式传 false——
+ *        数据面、预算与投影数学保持同源；生产调用不传。
  * @param {{decide?: object, vitality?: object, card?: object}} [opts.labels]
  *        信息卡文案注入位（locale 同源，任务 5.4）：`decide` = 决策按钮 pendingKind 映射
  *        （键域 approval / plan-review / question + fallback），`vitality` = 活力状态行
@@ -2785,6 +2788,9 @@ export function createCosmosEngine(opts) {
     worksAscii: opts.settings?.worksAscii !== false,
     /* 皮肤明暗（light 皮肤禁加色：星场 glow 走 source-over）；`setSkin` 第二参同步。 */
     skinMode: opts.skinMode === "light" ? "light" : "dark",
+    /* 归档星云尘埃试验隐藏：生产缺省 true（v0.13.0 试验）、测试/预览可显式传 false
+       恢复旧渲染路径（数据面与预算数学始终保留，零额外分支）。 */
+    nebulaRenderTrialHidden: NEBULA_RENDER_TRIAL_HIDDEN && opts.nebulaRenderTrialHidden !== false,
     field: null,
     fieldUI: null,
     emptyPicks: [],
@@ -3776,7 +3782,7 @@ export function createCosmosEngine(opts) {
       const projSlot = ws.__projSlot || (ws.__projSlot = { x: 0, y: 0, s: 0, z: 0 });
       ws.proj = projectInto(cam, center, W, H, projSlot) ? projSlot : null;
 
-      if (ws.archives > 0 && !NEBULA_RENDER_TRIAL_HIDDEN) {
+      if (ws.archives > 0 && !E.nebulaRenderTrialHidden) {
         /* 尘埃段（D1/D3/D4 三合一）：
            - 预算均摊 + 种子流**前缀**裁剪：本星座取前 min(自身粒数, 均摊上限) 粒；
            - 视口剔除：投影后按「基础余量 + 该粒屏显尺寸」判定，屏外不写槽位（零分配）；
@@ -4211,7 +4217,7 @@ export function createCosmosEngine(opts) {
 
   /**
    * 面静默复位（飞回银河 / 穿星座切换 / 焦点星座注销）：MUST NOT 播放反向转场叙事
-   * （spec「星场态缩放退出」与「面状态不跨钻取」）。
+   * （spec「面状态不跨钻取」；星场显式退出亦静默复位，「星场态缩放不导航」）。
    */
   function resetFaceSilently(keepWorks) {
     const changed = E.face !== FACE_MATTER || !!E.faceTrans;
@@ -4462,7 +4468,8 @@ export function createCosmosEngine(opts) {
     notifyDrill(); // 钻取态立即生效（面板过滤/让位不用等镜头补间收尾）
   }
   function flyOut() {
-    /* 星场面静默复位（spec「星场态缩放退出」）：飞回银河不播反向叙事转场。 */
+    /* 显式退出路径：星场面静默复位，飞回银河不播反向叙事转场。星场缩放本身不导航
+       （返回判定由 judgeZoomSwitch 的星场/转场面作用域门控跳过）。 */
     if (E.face !== FACE_MATTER || E.faceTrans) resetFaceSilently(false);
     if (E.focusMix <= 0 && !E.focusWs) { setSelection(null); return; }
     E.diveSel = null;
@@ -6184,6 +6191,11 @@ export function createCosmosEngine(opts) {
       }
     });
     root.addEventListener('wheel', function (ev) {
+      /* 作品编辑页浮层滚轮让位（polish-works-face-zoom-discipline D1）：内容滚动区
+         例外扩展至整个 `.cos-weditor`（含背景遮罩/列表/输入与按钮）。直接返回且
+         MUST NOT preventDefault，列表恢复浏览器原生滚动、遮罩上滚轮自然 no-op。 */
+      const target = ev.target;
+      if (target && typeof target.closest === 'function' && target.closest('.cos-weditor')) return;
       ev.preventDefault();
       /* 滚轮事件坐标 → canvas 相对（与 pointermove 同 rect 口径；换算走模块级纯函数
          `canvasPointOf`，与公共面 `zoomBy` 单源共用）；缺坐标（合成事件/旧测试桩）
@@ -6247,6 +6259,9 @@ export function createCosmosEngine(opts) {
     if (!(minVp > 0)) return false;
     const params = { diveRatio: 100 };
     if (E.focusWs) {
+      /* 返回判定仅天体面稳态生效（polish-works-face-zoom-discipline D2）：星场态与
+         任意方向的面转场期间一律跳过；不补判，下一次缩放输入照常判定。 */
+      if (E.face !== FACE_MATTER || E.faceTrans) return false;
       const verdict = zoomSwitchVerdict({
         mode: "drilled", blocked, dist: E.cam.dist
       }, params);

@@ -166,7 +166,9 @@ function bootEngine(sceneData, style, homeDist = 430) {
   const container = stubEl("div");
   /* 视口剔除/绘制预算夹具沿用经典 430 首屏几何（与 worldAtScreenX 的 DEFAULT_CAM 同口径；
      生产首屏 HOME_DIST=3000 由 engine-smoke 首屏用例覆盖）。 */
-  const engine = createCosmosEngine({ container, style, homeDist });
+  /* 本套件专测归档星云尘埃的预算/剔除/槽位复用：显式恢复 v0.13.0 试验隐藏的渲染路径
+     （生产缺省仍由 NEBULA_RENDER_TRIAL_HIDDEN 隐藏；数据面与数学同源）。 */
+  const engine = createCosmosEngine({ container, style, homeDist, nebulaRenderTrialHidden: false });
   engine.setScene(sceneData, "rebuild");
   engine.start();
   let now = 0;

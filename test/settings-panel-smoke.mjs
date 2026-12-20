@@ -932,7 +932,10 @@ const BUTTON = { name: "审查", prompt: "请使用 /cosmos-review 审查本提�
   assert.ok(!client.includes('"cosmos.settings.navDiveLabel": "Dive into constellation"'), "词典 en：进入阈值控件文案已删除");
   assert.ok(client.includes('"cosmos.settings.navHint": "缩放即导航：顶部只读标尺'), "词典 zh：navHint 改写为标尺描述");
   assert.ok(client.includes("最近星座在屏幕中心 25% 范围内"), "navHint 如实说明屏心闸门语义");
+  assert.ok(client.includes("返回判定仅在天体面生效：星场态与面转场期间缩放不导航"), "navHint zh：面作用域限定（星场缩放不导航）");
   assert.ok(client.includes('"cosmos.settings.navHint": "Zoom is navigation: the read-only ruler'), "词典 en：navHint 成对改写");
+  assert.ok(client.includes("The return verdict applies only on the matter face"), "navHint en：面作用域限定成对");
+  assert.ok(ui.includes("返回判定仅在天体面生效：星场态与面转场期间缩放不导航"), "设置面板 tr() 第三参回落串与词典同口径");
   assert.ok(client.includes('"cosmos.settings.navFocusHint": "Zoom gradually focuses'), "词典 en：开关说明");
   assert.ok(client.includes('"cosmos.settings.sizeGroup": "界面尺寸"'), "词典 zh：尺寸组标题");
   assert.ok(client.includes('"cosmos.settings.sizeGroup": "Layout sizes"'), "词典 en：尺寸组标题成对");

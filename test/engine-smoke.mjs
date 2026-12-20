@@ -6334,7 +6334,8 @@ function goldLiteralsOutsideVarFallback(source) {
     if (it.kind === "nova") capture.nova = it;
     if (it.kind === "wsghost") capture.ghost = it;
   };
-  const eng = createCosmosEngine({ container: stubEl("div"), style: nebStyle });
+  /* v0.13.0 试验开关缺省隐藏归档星云渲染；本段专测尘埃 α 弱化，显式恢复旧渲染路径。 */
+  const eng = createCosmosEngine({ container: stubEl("div"), style: nebStyle, nebulaRenderTrialHidden: false });
   eng.setScene(dustScene, "rebuild");
   rafQ.length = 0;
   eng.start();
@@ -7123,6 +7124,241 @@ function goldLiteralsOutsideVarFallback(source) {
   eng.stop();
   eng.dispose();
   rafQ.length = 0;
+}
+
+/* ── 星场缩放纪律（polish-works-face-zoom-discipline）──────────────────────────
+   编辑页滚轮让位（列表/遮罩零缩放零 preventDefault、起手捏合不入状态机）；
+   星场态与双向面转场期间不给返回判定，天体面稳态/显式路径照常。 ── */
+{
+  const worksEntries = [
+    { id: "w1", relPath: "docs/guide.md", kind: "md", name: "指南", note: "入口 A", displayName: "指南", exists: true },
+    { id: "w2", relPath: "tools/build.bat", kind: "exec", name: null, note: null, displayName: "build.bat", exists: true }
+  ];
+
+  /* 真实引擎 + 星场夹具：钻取落地（dist=155）、作品快照就位、冷却窗已过。 */
+  function bootDivingEngine(base) {
+    const container = stubEl("div");
+    const eng = createCosmosEngine({
+      container, style: createSkinD(),
+      settings: { zoomPointerFocus: false }, homeDist: 430
+    });
+    eng.setScene(zoomScene(), "rebuild");
+    rafQ.length = 0;
+    let now = base;
+    fakeNow = now;
+    const root = container.children[0];
+    const canvasEl = root._by[".cos-canvas"];
+    const step = (n = 1) => {
+      for (let i = 0; i < n; i++) {
+        now += 50;
+        fakeNow += 50;
+        stepFrame(now);
+      }
+    };
+    const pointer = (type, ev) => {
+      for (const fn of root.listeners[type] ?? []) fn({ target: canvasEl, preventDefault() {}, ...ev });
+    };
+    const wheel = (deltaY, target = canvasEl) => {
+      let prevented = 0;
+      for (const fn of root.listeners.wheel ?? []) {
+        fn({ deltaY, clientX: 400, clientY: 300, target, preventDefault() { prevented += 1; } });
+      }
+      return prevented;
+    };
+    eng.start();
+    step(3);
+    assert.equal(eng.diveToWs("z1"), true, "夹具：钻取星座成立");
+    step(32); // 1300ms 钻取补间收尾
+    assert.equal(eng.inspectFace().wsId, "z1", "夹具：钻取态星座就位");
+    assert.equal(eng.setWorks("z1", worksEntries), true, "夹具：作品快照应用到当前星座");
+    step(20); // 越过 800ms 切换冷却窗，后续缩放可真正进入判定
+    return { container, eng, root, canvasEl, step, pointer, wheel };
+  }
+
+  /* ① 编辑页目标让位 + 星场滚轮/捏合不导航 + Esc 回天体面后下一次缩放恢复判定。 */
+  {
+    const t = bootDivingEngine(500000);
+    const { eng, root, step, pointer, wheel } = t;
+    assert.equal(eng.setFace("field"), true, "夹具：请求切换到星场");
+    step(60);
+    assert.equal(eng.inspectFace().face, "field", "夹具：toField 叙事转场完成");
+    assert.equal(eng.inspectFace().busy, false, "夹具：面转场收尾");
+    assert.equal(eng.openWorksEditor(), true, "编辑页打开");
+    assert.equal(eng.inspectFace().ui.editor.open, true, "编辑页观测面同步打开态");
+
+    /* 1.1 目标探针：列表内元素与背景遮罩均在 `.cos-weditor` 内。 */
+    const editorChild = { closest: (sel) => (sel === ".cos-weditor" ? root : null) };
+    const backdrop = { closest: (sel) => (sel === ".cos-weditor" ? root : null) };
+    const camEditor = eng.getCamera();
+    assert.equal(wheel(120, editorChild), 0, "编辑页列表滚轮：MUST NOT preventDefault（原生滚动恢复）");
+    assert.deepEqual(eng.getCamera(), camEditor, "编辑页列表滚轮：镜头零缩放");
+    assert.equal(wheel(120, backdrop), 0, "编辑页背景遮罩滚轮：MUST NOT preventDefault（无滚动目标 → no-op）");
+    assert.deepEqual(eng.getCamera(), camEditor, "编辑页背景遮罩滚轮：镜头零缩放");
+    assert.equal(eng.inspectFilter().tween, null, "编辑页滚轮：不触发导航补间");
+    assert.equal(eng.inspectFace().face, "field", "编辑页滚轮：面保持星场");
+
+    /* 1.2 编辑页打开时一切起指不入多指/手势状态机（既有整页让位，不新增探针）。 */
+    let editorPointerPrevented = 0;
+    for (const [id, x] of [[701, 60], [702, 190]]) {
+      pointer("pointerdown", {
+        pointerId: id, button: 0, clientX: x, clientY: 420,
+        pointerType: "touch", target: editorChild,
+        preventDefault() { editorPointerPrevented += 1; }
+      });
+    }
+    pointer("pointermove", { pointerId: 702, clientX: 250, clientY: 420, buttons: 0, pointerType: "touch", target: editorChild });
+    pointer("pointermove", { pointerId: 701, clientX: 20, clientY: 420, buttons: 0, pointerType: "touch", target: editorChild });
+    const editorInput = eng.inspectInput();
+    assert.equal(editorInput.pointers, 0, "编辑页起手：指针不入 E.pointers");
+    assert.equal(editorInput.pinch, null, "编辑页起手：不建立 E.pinch");
+    assert.equal(editorInput.gesture, false, "编辑页起手：多指手势状态机未启动");
+    assert.equal(editorPointerPrevented, 0, "编辑页起手：pointerdown 不 preventDefault");
+    assert.deepEqual(eng.getCamera(), camEditor, "编辑页双指移动：镜头零效果");
+    pointer("pointerup", { pointerId: 702, button: 0, pointerType: "touch", target: editorChild });
+    pointer("pointerup", { pointerId: 701, button: 0, pointerType: "touch", target: editorChild });
+
+    eng.closeWorksEditor();
+    assert.equal(eng.inspectFace().ui.editor.open, false, "关闭编辑页后继续走查");
+
+    /* 星场态滚轮持续缩小：越过 209.25 也只动 dist，无 flyOut、无换面。 */
+    for (let i = 0; i < 3; i++) assert.equal(wheel(120), 1, "画布滚轮照常被容器接管（无缩放死区）");
+    const fieldOutDist = eng.getCamera().dist;
+    assert.ok(fieldOutDist > FLYOUT_DIST_FLOOR, "星场态滚轮缩小已越过 209.25 滞回下限");
+    assert.equal(eng.inspectFilter().tween, null, "星场态缩小越阈：不触发 flyOut 补间");
+    assert.equal(eng.inspectFace().face, "field", "星场态缩小越阈：面保持星场、无转场");
+    assert.equal(eng.inspectFace().busy, false, "星场态缩小越阈：无面转场");
+    assert.equal(eng.inspectFace().wsId, "z1", "星场态缩小越阈：仍留在当前星座");
+    assert.equal(eng.inspectInput().dives, 1, "星场态缩小越阈：无额外 dive");
+
+    /* 动作条（容器外）经公共面转发 + 非编辑页覆盖元素：缩放照常生效。 */
+    assert.equal(eng.zoomBy(-120, { clientX: 520, clientY: 300 }), true, "动作条滚轮转发被消费");
+    assert.ok(eng.getCamera().dist < fieldOutDist, "动作条滚轮照常缩放（无缩放死区回归）");
+    const nonEditorOverlay = { closest: (sel) => (sel === ".cos-weditor" ? null : null) };
+    const beforeOverlayZoom = eng.getCamera().dist;
+    assert.equal(wheel(120, nonEditorOverlay), 1, "非编辑页覆盖元素仍走容器缩放");
+    assert.ok(eng.getCamera().dist > beforeOverlayZoom, "非编辑页覆盖元素照常缩放");
+
+    /* 捏合收束同样走 judgeZoomSwitch 的面作用域门控（星场态补判被跳过）。 */
+    const pinchStart = eng.getCamera();
+    pointer("pointerdown", { pointerId: 711, button: 0, clientX: 100, clientY: 500, pointerType: "mouse", target: t.canvasEl });
+    pointer("pointerdown", { pointerId: 712, button: 0, clientX: 300, clientY: 500, pointerType: "mouse", target: t.canvasEl });
+    assert.equal(eng.inspectInput().mode, "pinch", "双指捏合状态成立");
+    pointer("pointermove", { pointerId: 712, clientX: 240, clientY: 500, buttons: 1, pointerType: "mouse", target: t.canvasEl });
+    assert.ok(eng.getCamera().dist >= pinchStart.dist * 200 / 140 - 1e-9, "星场捏合缩小生效（dist 按指距反比增大）");
+    assert.ok(eng.getCamera().dist > FLYOUT_DIST_FLOOR, "星场捏合已越阈");
+    assert.equal(eng.inspectFilter().tween, null, "星场捏合进行中不判定");
+    pointer("pointerup", { pointerId: 712, button: 0, pointerType: "mouse", target: t.canvasEl });
+    assert.equal(eng.inspectFilter().tween, null, "星场捏合收束补判被面作用域跳过：不 flyOut");
+    assert.equal(eng.inspectFace().face, "field", "星场捏合收束后仍为星场");
+    assert.equal(eng.inspectFace().wsId, "z1", "星场捏合收束后仍在当前星座");
+    pointer("pointerup", { pointerId: 711, button: 0, pointerType: "mouse", target: t.canvasEl });
+
+    /* 显式 Esc：短交叠淡变回天体面，不补判；天体面稳态下一次缩小照常飞回。 */
+    const distBeforeEsc = eng.getCamera().dist;
+    assert.equal(eng.consumeEscape(), true, "星场 Esc 被消费（显式返回天体面）");
+    assert.equal(eng.inspectFace().transition?.direction, "toMatter", "Esc 启动 toMatter 短交叠");
+    assert.equal(eng.inspectFace().transition?.mode, "crossfade", "Esc 走 crossfade（不改显式语义）");
+    assert.equal(eng.inspectFilter().tween, null, "Esc 换面不启动镜头飞回补间");
+    step(20);
+    assert.equal(eng.inspectFace().face, "matter", "Esc 转场收尾 → 天体面稳态");
+    assert.equal(eng.inspectFace().busy, false, "Esc 转场收尾无忙态");
+    assert.equal(eng.inspectFace().wsId, "z1", "切回天体面不补判、不飞回银河");
+    assert.equal(eng.getCamera().dist, distBeforeEsc, "切面不改星场缩放残留 dist");
+    assert.equal(eng.inspectFilter().tween, null, "切回天体面不自动启动飞回");
+    assert.equal(wheel(120), 1, "天体面稳态下一次缩小输入照常受理");
+    assert.equal(eng.inspectFilter().tween?.mode, "out", "天体面稳态缩小越阈照常 flyOut");
+    step(30);
+    assert.equal(eng.inspectFace().wsId, null, "飞回收尾回到银河");
+    assert.equal(eng.inspectFace().face, "matter", "飞回后天体面复位");
+    eng.dispose();
+  }
+
+  /* ② 面转场期间缩放（toField / toMatter 双向）不触发返回判定。 */
+  {
+    const t = bootDivingEngine(600000);
+    const { eng, step, wheel } = t;
+    assert.equal(eng.setFace("field"), true, "toField 叙事转场启动");
+    assert.equal(eng.inspectFace().busy, true, "toField 期间 busy");
+    assert.equal(eng.inspectFace().transition?.direction, "toField", "toField 方向在场");
+    for (let i = 0; i < 3; i++) assert.equal(wheel(120), 1, "toField 期间滚轮仍消费");
+    assert.ok(eng.getCamera().dist > FLYOUT_DIST_FLOOR, "toField 期间 dist 已越阈");
+    assert.equal(eng.inspectFilter().tween, null, "toField 进行中缩放不启动 flyOut");
+    assert.equal(eng.inspectFace().busy, true, "toField 转场未被 flyOut 打断");
+    assert.equal(eng.inspectFace().wsId, "z1", "toField 期间仍在当前星座");
+    step(60);
+    assert.equal(eng.inspectFace().face, "field", "toField 按原目标播完");
+    assert.equal(eng.inspectFace().busy, false, "toField 收尾");
+    assert.equal(eng.inspectFilter().tween, null, "toField 收尾无偷跑的返回补间");
+
+    const distBeforeToMatter = eng.getCamera().dist;
+    assert.equal(eng.setFace("matter"), true, "toMatter 叙事转场启动");
+    assert.equal(eng.inspectFace().transition?.direction, "toMatter", "toMatter 方向在场");
+    assert.equal(wheel(120), 1, "toMatter 期间滚轮仍消费");
+    assert.ok(eng.getCamera().dist > distBeforeToMatter, "toMatter 期间 dist 继续变化");
+    assert.equal(eng.inspectFilter().tween, null, "toMatter 进行中缩放不启动 flyOut");
+    assert.equal(eng.inspectFace().busy, true, "toMatter 转场未被 flyOut 打断");
+    step(60);
+    assert.equal(eng.inspectFace().face, "matter", "toMatter 按原目标播完");
+    assert.equal(eng.inspectFace().busy, false, "toMatter 收尾");
+    assert.equal(eng.inspectFace().wsId, "z1", "转场收尾不补判、仍 drilled");
+    assert.ok(eng.getCamera().dist > FLYOUT_DIST_FLOOR, "转场后残留 dist 保留");
+    assert.equal(eng.inspectFilter().tween, null, "转场收尾无隐性飞回");
+    assert.equal(wheel(120), 1, "转场收束后下一次缩放输入照常判定");
+    assert.equal(eng.inspectFilter().tween?.mode, "out", "转场后天体面稳态缩小越阈照常 flyOut");
+    eng.dispose();
+  }
+
+  /* ③ 显式路径零变化：flyOut / 面切换按钮 / 切换器 diveToWs（均不被缩放门控拦截）。 */
+  {
+    const t = bootDivingEngine(700000);
+    const { eng, step, wheel } = t;
+
+    /* 「回到银河」共享出口 flyOut：星场缩放越阈后仍能显式静默复位并飞回。 */
+    assert.equal(eng.setFace("field"), true, "显式路径夹具：进入星场");
+    step(60);
+    for (let i = 0; i < 3; i++) assert.equal(wheel(120), 1, "显式 flyOut 前星场缩放越阈");
+    assert.ok(eng.getCamera().dist > FLYOUT_DIST_FLOOR, "星场缩放残留越阈");
+    const distBeforeFlyOut = eng.getCamera().dist;
+    eng.flyOut();
+    assert.equal(eng.inspectFace().face, "matter", "显式 flyOut 将星场面静默复位为天体面");
+    assert.equal(eng.inspectFace().busy, false, "显式 flyOut 不播反向面转场叙事");
+    assert.equal(eng.inspectFace().wsId, "z1", "flyOut 补间进行中仍处钻取态");
+    assert.equal(eng.inspectFilter().tween?.mode, "out", "显式 flyOut 仍启动返回银河补间");
+    assert.equal(eng.getCamera().dist, distBeforeFlyOut, "显式 flyOut 不补判/不重写残留 dist");
+    step(30);
+    assert.equal(eng.inspectFace().wsId, null, "显式 flyOut 后回到银河");
+
+    /* re-dive → 星场缩放越阈 → 面切换按钮（setFace("matter")）仍走完整叙事。 */
+    assert.equal(eng.diveToWs("z1"), true, "再次钻取同一星座");
+    step(32);
+    assert.equal(eng.setFace("field"), true, "再次进入星场");
+    step(60);
+    for (let i = 0; i < 3; i++) assert.equal(wheel(120), 1, "面切换按钮前星场缩放越阈");
+    assert.ok(eng.getCamera().dist > FLYOUT_DIST_FLOOR, "面切换按钮前 dist 越阈");
+    assert.equal(eng.setFace("matter"), true, "面切换按钮请求仍被接受");
+    assert.equal(eng.inspectFace().busy, true, "面切换按钮仍播放完整转场");
+    assert.equal(eng.inspectFace().transition?.direction, "toMatter", "面切换按钮方向 toMatter");
+    step(60);
+    assert.equal(eng.inspectFace().face, "matter", "面切换按钮完成返回天体面");
+    assert.equal(eng.inspectFace().wsId, "z1", "面切换按钮不退出当前星座");
+    assert.equal(eng.inspectFilter().tween, null, "面切换按钮不触发 flyOut");
+
+    /* 星场越阈时切换器 diveToWs：仍按既有语义重新钻取并静默复位面，不先被缩放门控吞掉。 */
+    assert.equal(eng.setFace("field"), true, "切换器夹具：进入星场");
+    step(60);
+    for (let i = 0; i < 3; i++) assert.equal(wheel(120), 1, "切换器前星场缩放越阈");
+    assert.equal(eng.inspectFilter().tween, null, "星场缩放本身仍不导航");
+    const divesBeforeSwitcher = eng.inspectInput().dives;
+    assert.equal(eng.diveToWs("z1"), true, "切换器 diveToWs 照常受理");
+    assert.equal(eng.inspectInput().dives, divesBeforeSwitcher + 1, "切换器仍走同一 dive 实现");
+    assert.equal(eng.inspectFace().face, "matter", "切换器 dive 后静默复位天体面");
+    assert.equal(eng.inspectFace().busy, false, "切换器不复用面转场");
+    assert.equal(eng.inspectFilter().tween?.mode, "in", "切换器仍启动钻取镜头补间");
+    step(32);
+    assert.equal(eng.inspectFace().wsId, "z1", "切换器后停留在目标星座");
+    assert.equal(eng.inspectInput().dives, divesBeforeSwitcher + 1, "切换器未多触发 dive");
+    eng.dispose();
+  }
 }
 
 console.log("engine-smoke: all assertions passed");
